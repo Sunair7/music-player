@@ -12,6 +12,8 @@ function createEngine(hooks) {
   // The last decoded songs (previous, current, next), so skipping to them is instant.
   // Each takes tens of MB of memory, so only three are kept.
   const cache = new Map();
+  const loading = new Map(); // decodes in progress, so a song is never decoded twice
+  const HANDOVER = 0.04; // seconds of overlap when the quick player hands over
 
   function context() {
     if (!ctx) ctx = new AudioContext();
@@ -25,8 +27,13 @@ function createEngine(hooks) {
     return song;
   }
 
-  async function load(id) {
-    if (cache.has(id)) return remember(id, cache.get(id));
+  function load(id) {
+    if (cache.has(id)) return Promise.resolve(remember(id, cache.get(id)));
+    if (!loading.has(id)) loading.set(id, decode(id).finally(() => loading.delete(id)));
+    return loading.get(id);
+  }
+
+  async function decode(id) {
     const buffer = await context().decodeAudioData(await (await hooks.file(id)).arrayBuffer());
     const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
     const [from, to] = trimBounds(channels, buffer.sampleRate);
@@ -47,6 +54,7 @@ function createEngine(hooks) {
 
   function drop(track) {
     if (!track) return;
+    if (track.element) return dropQuick(track);
     if (track.marker) track.marker.onended = null;
     track.source.onended = null;
     track.source.stop();
@@ -64,7 +72,7 @@ function createEngine(hooks) {
     cancelNext();
     const mine = nextToken;
     const id = hooks.nextId();
-    if (id === undefined || !current) return;
+    if (id === undefined || !current || current.element) return;
     try {
       const song = await load(id);
       if (mine !== nextToken) return;
@@ -114,6 +122,65 @@ function createEngine(hooks) {
     current = outgoing = null;
   }
 
+  // Decoding a whole song takes a second or more. Meanwhile an <audio> element plays
+  // it straight from the file, then hands over to the gapless Web Audio version.
+  async function quickStart(id, offset, mine) {
+    const blob = await hooks.file(id);
+    if (mine !== token) return;
+    const element = new Audio(URL.createObjectURL(blob));
+    const fader = context().createGain();
+    ctx.createMediaElementSource(element).connect(fader).connect(ctx.destination);
+    const track = { id, element, fader };
+    silence();
+    current = track;
+    element.currentTime = offset;
+    element.onended = () => { if (current === track) { silence(); hooks.ended(); } };
+    // Pausing freezes Web Audio's clock, but the element has to be told.
+    ctx.onstatechange = () => (ctx.state === 'running' ? element.play().catch(() => {}) : element.pause());
+    if (ctx.state === 'running') await element.play();
+  }
+
+  function dropQuick(track) {
+    if (ctx.onstatechange) ctx.onstatechange = null;
+    track.element.onended = null;
+    track.element.pause();
+    URL.revokeObjectURL(track.element.src);
+    track.fader.disconnect();
+  }
+
+  function handOver(id, song, quick) {
+    const startAt = ctx.currentTime + 0.05;
+    const running = ctx.state === 'running' && !quick.element.paused;
+    const at = quick.element.currentTime + (running ? startAt - ctx.currentTime : 0) - song.from;
+    current = schedule(id, song, startAt, Math.min(Math.max(at, 0), song.length - 0.01), song.level, 0);
+    current.fadeIn = HANDOVER;
+    current.fader.gain.setValueAtTime(0, startAt);
+    current.fader.gain.linearRampToValueAtTime(1, startAt + HANDOVER);
+    // The quick player could not level the volume, so glide there instead of jumping.
+    if (hooks.even()) {
+      current.volume.gain.setValueAtTime(1, startAt);
+      current.volume.gain.linearRampToValueAtTime(song.level, startAt + 1);
+    }
+    ctx.onstatechange = null;
+    quick.fader.gain.setValueAtTime(1, startAt);
+    quick.fader.gain.linearRampToValueAtTime(0, startAt + HANDOVER);
+    setTimeout(() => dropQuick(quick), 300); // only tidying up; it is silent by then
+    current.source.onended = finished;
+    prepareNext();
+  }
+
+  async function finishLoading(id, mine, quick) {
+    try {
+      const song = await load(id);
+      if (mine === token && current === quick) handOver(id, song, quick);
+    } catch (error) {
+      if (mine !== token) return;
+      silence();
+      hooks.failed(id, error);
+      hooks.ended();
+    }
+  }
+
   return {
     context,
     stop() { token++; silence(); },
@@ -121,6 +188,16 @@ function createEngine(hooks) {
     preload(id) { load(id).catch(() => {}); },
     async play(id, offset = 0) {
       const mine = ++token;
+      if (!cache.has(id)) {
+        try {
+          await quickStart(id, offset, mine);
+          if (mine === token) finishLoading(id, mine, current);
+          return;
+        } catch {
+          if (mine !== token) return;
+          silence(); // the element cannot play it; try decoding the whole file
+        }
+      }
       const song = await load(id);
       if (mine !== token) return;
       silence();
@@ -136,12 +213,17 @@ function createEngine(hooks) {
     // Call after the crossfade length changes.
     refade() { if (current) prepareNext(); },
     relevel() {
-      for (const t of [outgoing, current, next]) if (t) t.volume.gain.value = hooks.even() ? t.level : 1;
+      for (const t of [outgoing, current, next]) if (t && t.volume) t.volume.gain.value = hooks.even() ? t.level : 1;
     },
     id: () => current && current.id,
-    duration: () => (current ? current.song.length : 0),
+    duration() {
+      if (!current) return 0;
+      if (current.element) return Number.isFinite(current.element.duration) ? current.element.duration : 0;
+      return current.song.length;
+    },
     position() {
       if (!current) return 0;
+      if (current.element) return current.element.currentTime;
       return Math.min(current.offset + Math.max(0, ctx.currentTime - current.startAt), current.song.length);
     },
   };

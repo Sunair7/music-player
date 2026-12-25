@@ -1,6 +1,6 @@
 // Run with: node tests/test.js
 const assert = require('node:assert');
-const { fadeCurve, transition, isAlbumPair, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, removeFromQueue } = require('../docs/lib.js');
+const { fadeCurve, transition, isAlbumPair, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, moveInQueue, removeFromQueue } = require('../docs/lib.js');
 
 // Trimming
 const song = new Float32Array(1000).fill(0.5);
@@ -69,5 +69,17 @@ assert(!isAlbumPair(track('A', 2), track('A', 1)));
 assert(!isAlbumPair(track('A', 1), track('B', 2)));
 assert(!isAlbumPair(track('', 1), track('', 2)));
 assert(!isAlbumPair(track('A', 0), track('A', 1)));
+
+// Reordering keeps the playing song current.
+assert.deepStrictEqual(moveInQueue(queue, 3, 0), { ids: [4, 1, 2, 3], index: 2, original: null });
+assert.deepStrictEqual(moveInQueue(queue, 1, 3), { ids: [1, 3, 4, 2], index: 3, original: null });
+
+// Cover art, with a Latin-1 and a UTF-16 description. Frame sizes here are below 128.
+const picture = [...Buffer.from('image/png'), 0, 3];
+for (const [encoding, description] of [[0, [65, 0]], [1, [0xff, 0xfe, 65, 0, 0, 0]]]) {
+  const tags = readTags(tag(3, [['APIC', encoding, [...picture, ...description, 9, 8, 7]]]));
+  assert.strictEqual(tags.cover.type, 'image/png');
+  assert.deepStrictEqual([...tags.cover.data], [9, 8, 7]);
+}
 
 console.log('all checks passed');

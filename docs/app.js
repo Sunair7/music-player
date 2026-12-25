@@ -139,7 +139,12 @@ if ('mediaSession' in navigator) {
 function songChanged() {
   const song = songs.get(currentId());
   if (song && 'mediaSession' in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: song.title, artist: song.artist, album: song.album });
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: song.title,
+      artist: song.artist,
+      album: song.album,
+      artwork: coverUrl(song) ? [{ src: coverUrl(song), sizes: '300x300', type: 'image/jpeg' }] : [],
+    });
   }
   lockScreenPosition();
   render();
@@ -171,6 +176,14 @@ function library() {
       || a.track - b.track || a.title.localeCompare(b.title));
 }
 
+function cover(song) {
+  const url = coverUrl(song);
+  const box = document.createElement(url ? 'img' : 'span'); // a plain square without art
+  box.className = 'cover';
+  if (url) Object.assign(box, { alt: '', loading: 'lazy', src: url });
+  return box;
+}
+
 function row(song, onTap) {
   const item = document.createElement('li');
   if (song.id === currentId()) item.className = 'current';
@@ -186,8 +199,58 @@ function row(song, onTap) {
   more.textContent = '⋯';
   more.setAttribute('aria-label', `More for ${song.title}`);
   more.onclick = () => menu(song);
-  item.append(main, more);
+  item.append(cover(song), main, more);
   return item;
+}
+
+// --- Drag to reorder the queue -------------------------------------------------------
+let dragging = false;
+
+function handle(item, from) {
+  const button = document.createElement('button');
+  button.className = 'handle';
+  button.textContent = '≡';
+  button.setAttribute('aria-label', 'Move: drag, or use the up and down arrow keys');
+  const move = (to) => {
+    if (to >= 0 && to < queue.ids.length && to !== from) changeQueue(moveInQueue(queue, from, to));
+  };
+  button.onkeydown = (event) => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    move(from + step);
+    const moved = $('list').children[from + step];
+    if (moved) moved.querySelector('.handle').focus();
+  };
+  button.onpointerdown = (event) => {
+    button.setPointerCapture(event.pointerId);
+    dragging = true;
+    item.classList.add('dragged');
+  };
+  button.onpointermove = (event) => {
+    if (!dragging) return;
+    const area = document.querySelector('main').getBoundingClientRect();
+    if (event.clientY < area.top + 40) document.querySelector('main').scrollTop -= 12;
+    if (event.clientY > area.bottom - 40) document.querySelector('main').scrollTop += 12;
+    const over = [...$('list').children].find((li) => li !== item && event.clientY >= li.getBoundingClientRect().top
+      && event.clientY <= li.getBoundingClientRect().bottom);
+    if (!over) return;
+    const rows = [...$('list').children];
+    const here = rows.indexOf(item), there = rows.indexOf(over);
+    // Move every row in between, not the dragged one, so the finger keeps hold of it.
+    // A quick finger can jump several rows at once.
+    if (there > here) item.before(...rows.slice(here + 1, there + 1));
+    else item.after(...rows.slice(there, here));
+  };
+  button.onpointerup = button.onpointercancel = () => {
+    if (!dragging) return;
+    dragging = false;
+    item.classList.remove('dragged');
+    const to = [...$('list').children].indexOf(item);
+    move(to);
+    render();
+  };
+  return button;
 }
 
 function render() {
@@ -198,8 +261,13 @@ function render() {
       queue = setShuffle({ ids, index: i, original: null }, wasShuffled);
       jump(queue.index);
     }))
-    : queue.ids.map((id, i) => row(songs.get(id), () => jump(i)));
-  $('list').replaceChildren(...rows);
+    : queue.ids.map((id, i) => {
+      const item = row(songs.get(id), () => jump(i));
+      item.prepend(handle(item, i));
+      return item;
+    });
+  // Rebuilding the list in the middle of a drag would drop the row being held.
+  if (!dragging) $('list').replaceChildren(...rows);
   $('empty').hidden = songs.size > 0;
   $('search').hidden = view !== 'library';
   $('tabLibrary').setAttribute('aria-pressed', view === 'library');
@@ -207,6 +275,8 @@ function render() {
   const song = songs.get(currentId());
   $('title').textContent = song ? song.title : 'Nothing playing';
   $('artist').textContent = song ? song.artist : '';
+  $('art').hidden = !coverUrl(song);
+  if (coverUrl(song)) $('art').src = coverUrl(song);
   $('shuffle').setAttribute('aria-pressed', queue.original !== null);
   tick();
 }
@@ -230,6 +300,8 @@ function menu(song) {
       await db.remove(song.id);
       queue = removeFromQueue(queue, song.id);
       songs.delete(song.id);
+      URL.revokeObjectURL(covers.get(song.id));
+      covers.delete(song.id);
       engine.refresh();
       songChanged();
     }
@@ -238,11 +310,37 @@ function menu(song) {
 }
 
 // --- Import --------------------------------------------------------------------------
-async function details(file) {
+// A small copy of the cover, so hundreds of them stay light. null = no picture.
+async function thumbnail(cover) {
+  if (!cover) return null;
+  try {
+    const image = await createImageBitmap(new Blob([cover.data], { type: cover.type }));
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 300;
+    canvas.getContext('2d').drawImage(image, 0, 0, 300, 300);
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  } catch {
+    return null; // a damaged picture is not worth failing the import
+  }
+}
+
+const covers = new Map();
+function coverUrl(song) {
+  if (!song || !song.cover) return '';
+  if (!covers.has(song.id)) covers.set(song.id, URL.createObjectURL(song.cover));
+  return covers.get(song.id);
+}
+
+async function tagsOf(file) {
   const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
   const size = head.length < 10 ? 0 : (head[6] << 21) | (head[7] << 14) | (head[8] << 7) | head[9];
-  const tags = readTags(new Uint8Array(await file.slice(0, 10 + size).arrayBuffer()));
+  return readTags(new Uint8Array(await file.slice(0, 10 + size).arrayBuffer()));
+}
+
+async function details(file) {
+  const tags = await tagsOf(file);
   return {
+    cover: await thumbnail(tags.cover),
     title: tags.title || file.name.replace(/\.[^.]+$/, ''),
     artist: tags.artist || '',
     album: tags.album || '',
@@ -276,6 +374,20 @@ $('import').onchange = async () => {
   $('import').value = '';
   render();
 };
+
+// Songs imported before covers existed get theirs from the stored file.
+async function addMissingCovers() {
+  const missing = [...songs.values()].filter((s) => s.cover === undefined);
+  for (const song of missing) {
+    try {
+      song.cover = await thumbnail((await tagsOf(await db.file(song.id))).cover);
+      if (songs.has(song.id)) await db.update(song);
+    } catch (error) {
+      message(`Could not read a cover: ${error.message}`);
+    }
+  }
+  if (missing.length) songChanged();
+}
 
 // --- Sleep timer ---------------------------------------------------------------------
 // A silent sound that stops after N minutes of audio time. Unlike setTimeout, it is
@@ -328,6 +440,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && son
   }
   songChanged();
   if (currentId() !== undefined) engine.preload(currentId());
+  addMissingCovers();
 })();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

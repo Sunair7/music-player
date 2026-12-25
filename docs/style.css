@@ -16,6 +16,11 @@ main { flex: 1; overflow-y: auto; padding: 0 12px; }
 ul { list-style: none; margin: 0; padding: 0; }
 li { display: flex; gap: 4px; }
 li button { background: none; }
+li.dragged { background: var(--panel); border-radius: 8px; }
+.handle { touch-action: none; cursor: grab; color: var(--dim); }
+.cover { width: 44px; height: 44px; flex: none; align-self: center; border-radius: 6px; object-fit: cover; }
+.cover:not([src]) { background: var(--panel); }
+.now { flex: 1; min-width: 0; }
 li .song { flex: 1; min-width: 0; text-align: left; padding-left: 4px; }
 .song span, .song small, #title, #artist { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 li.current .song span { color: var(--accent); }
@@ -24,7 +29,7 @@ footer button, footer select { background: var(--bg); }
 footer button[aria-pressed=true] { background: var(--accent); }
 input[type=range] { width: 100%; accent-color: var(--accent); }
 #fade { flex: 1; }
-#fadeText { min-width: 3ch; }
+#fadeText { min-width: 5ch; }
 progress { display: block; width: 100%; height: 6px; accent-color: var(--accent); }
 .row { display: flex; align-items: center; gap: 8px; }
 .between { justify-content: space-between; }

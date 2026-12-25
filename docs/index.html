@@ -22,8 +22,13 @@
 </main>
 
 <footer>
-  <div id="title">Nothing playing</div>
-  <small id="artist"></small>
+  <div class="row">
+    <img id="art" class="cover" alt="" hidden>
+    <div class="now">
+      <div id="title">Nothing playing</div>
+      <small id="artist"></small>
+    </div>
+  </div>
   <div id="loading" role="status" hidden><small>Loading song…</small><progress></progress></div>
   <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Position">
   <div class="row between"><small id="time">0:00</small><small id="duration"></small></div>
@@ -33,7 +38,7 @@
     <button id="play" aria-label="Play">▶</button>
     <button id="next" aria-label="Next">⏭</button>
   </div>
-  <label class="row">Crossfade <input type="range" id="fade" min="0" max="12" value="6"> <small id="fadeText">6 s</small></label>
+  <label class="row">Crossfade <input type="range" id="fade" min="0" max="12" step="0.1" value="6"> <small id="fadeText">6 s</small></label>
   <div class="row between">
     <label>Sleep
       <select id="sleep">

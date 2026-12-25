@@ -32,6 +32,7 @@ const db = (() => {
       request.onsuccess = () => tx.objectStore('files').put(file, request.result);
       return request;
     }),
+    update: (song) => run(['songs'], 'readwrite', (tx) => tx.objectStore('songs').put(song)),
     remove: (id) => run(['songs', 'files'], 'readwrite', (tx) => {
       tx.objectStore('songs').delete(id);
       tx.objectStore('files').delete(id);

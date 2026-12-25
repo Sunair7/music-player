@@ -27,16 +27,13 @@ Open that address once in Chrome on the phone, choose **Install app** (or **Add 
 
 To release an update, commit and push to `main`. The app picks it up the next time it opens with internet.
 
-## Phone checklist for milestone 2
+## Phone checklist
 
-Set **Crossfade** to 6 s.
-
-1. Let one song run into the next: the two blend, with no dip or click.
-2. Drag the position slider near the end of a song to hear a fade quickly.
-3. During a fade, try pause and resume, next, previous and the position slider.
-4. Play two consecutive tracks of one album: no fade, no gap. This needs album and track number tags in the files.
-5. Set Crossfade to off: every transition is gapless.
-6. Screen off for 30 minutes: fades keep happening.
+1. Tap a song you have not played yet: it starts at once. Listen about two seconds in for a click, skip or echo.
+2. Cover art shows in the list, the player and on the lock screen.
+3. Open **Queue** and drag a song by its ≡ handle.
+4. Set **Crossfade** to a value like 0.5 s and listen to a transition.
+5. Screen off for 30 minutes: songs keep following each other.
 
 ## Developer check
 

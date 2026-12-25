@@ -53,7 +53,20 @@ function isAlbumPair(a, b) {
   return Boolean(a.album) && a.album === b.album && a.track > 0 && b.track === a.track + 1;
 }
 
-// Title, artist, album and track number from an ID3v2.3/2.4 tag (the usual MP3 tag).
+// The picture inside an APIC frame: text encoding, MIME type, picture type,
+// description, then the image bytes.
+function readPicture(frame) {
+  const mimeEnd = frame.indexOf(0, 1);
+  if (mimeEnd < 0) return undefined;
+  const type = String.fromCharCode(...frame.subarray(1, mimeEnd));
+  const wide = frame[0] === 1 || frame[0] === 2; // UTF-16 ends with two zero bytes
+  let at = mimeEnd + 2;
+  while (at < frame.length && (frame[at] || (wide && frame[at + 1]))) at += wide ? 2 : 1;
+  const data = frame.subarray(at + (wide ? 2 : 1));
+  return data.length && type.startsWith('image/') ? { type, data } : undefined;
+}
+
+// Title, artist, album, track number and cover from an ID3v2.3/2.4 tag (the usual MP3 tag).
 // shortcut: no ID3v1/v2.2, M4A or FLAC tags, the file name is shown instead.
 function readTags(bytes) {
   const tags = {};
@@ -71,6 +84,10 @@ function readTags(bytes) {
     const id = String.fromCharCode(...bytes.subarray(at, at + 4));
     const size = version === 4 ? syncsafe(at + 4) : plain(at + 4);
     if (!size || at + 10 + size > end) break;
+    if (id === 'APIC' && !tags.cover) {
+      const picture = readPicture(bytes.subarray(at + 10, at + 10 + size));
+      if (picture) tags.cover = picture;
+    }
     if (names[id]) {
       const decoder = new TextDecoder(encodings[bytes[at + 10]] || 'utf-8');
       const value = decoder.decode(bytes.subarray(at + 11, at + 10 + size)).split('\0')[0].trim();
@@ -114,6 +131,13 @@ function enqueue(queue, id, next) {
   return { ids, index: Math.max(0, ids.indexOf(current)), original };
 }
 
+function moveInQueue(queue, from, to) {
+  const current = queue.ids[queue.index];
+  const ids = [...queue.ids];
+  ids.splice(to, 0, ...ids.splice(from, 1));
+  return { ids, index: Math.max(0, ids.indexOf(current)), original: queue.original };
+}
+
 function removeFromQueue(queue, id) {
   const at = queue.ids.indexOf(id);
   if (at < 0) return queue;
@@ -123,5 +147,5 @@ function removeFromQueue(queue, id) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { fadeCurve, transition, isAlbumPair, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, removeFromQueue };
+  module.exports = { fadeCurve, transition, isAlbumPair, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, moveInQueue, removeFromQueue };
 }
