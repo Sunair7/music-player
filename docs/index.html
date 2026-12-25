@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14151a">
+<title>Music</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+
+<header>
+  <button id="tabLibrary">Library</button>
+  <button id="tabQueue">Queue</button>
+  <label class="button">Add songs<input type="file" id="import" accept="audio/*" multiple></label>
+  <input type="search" id="search" placeholder="Search" aria-label="Search">
+</header>
+
+<main>
+  <p id="message" role="status"></p>
+  <p id="empty" hidden>No songs yet. Tap “Add songs” and pick MP3s from your Downloads folder.</p>
+  <ul id="list"></ul>
+</main>
+
+<footer>
+  <div id="title">Nothing playing</div>
+  <small id="artist"></small>
+  <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Position">
+  <div class="row between"><small id="time">0:00</small><small id="duration"></small></div>
+  <div class="row transport">
+    <button id="shuffle" aria-pressed="false">Shuffle</button>
+    <button id="prev" aria-label="Previous">⏮</button>
+    <button id="play" aria-label="Play">▶</button>
+    <button id="next" aria-label="Next">⏭</button>
+  </div>
+  <div class="row between">
+    <label>Sleep
+      <select id="sleep">
+        <option value="0">off</option>
+        <option value="15">15 min</option>
+        <option value="30">30 min</option>
+        <option value="60">60 min</option>
+        <option value="120">2 hours</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="even" checked> Even volume</label>
+  </div>
+</footer>
+
+<dialog id="menu">
+  <form method="dialog">
+    <p id="menuTitle"></p>
+    <button value="next">Play next</button>
+    <button value="last">Add to end of queue</button>
+    <button value="remove">Remove from app</button>
+    <button value="">Cancel</button>
+  </form>
+</dialog>
+
+<audio id="helper" loop></audio>
+<script src="lib.js"></script>
+<script src="db.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</html>

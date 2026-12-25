@@ -1,0 +1,103 @@
+// Pure functions (no browser UI). Used by the app and by tests/test.js.
+
+// Where the sound really begins and ends, in seconds. MP3 files often carry a few
+// milliseconds of silence at both ends. The cap protects intentional quiet parts.
+function trimBounds(channels, sampleRate, maxTrim = 0.1, threshold = 0.001) {
+  const length = channels[0].length;
+  const cap = Math.min(length, Math.round(maxTrim * sampleRate));
+  const silent = (i) => channels.every((c) => Math.abs(c[i]) < threshold);
+  let start = 0;
+  while (start < cap && silent(start)) start++;
+  let end = length;
+  while (length - end < cap && end > start && silent(end - 1)) end--;
+  return [start / sampleRate, end / sampleRate];
+}
+
+// Volume multiplier that brings a song near a common loudness, without clipping.
+function levelGain(channels, target = 0.12) {
+  let sum = 0, count = 0, peak = 0;
+  for (const c of channels) {
+    for (let i = 0; i < c.length; i++) {
+      const v = Math.abs(c[i]);
+      if (v > peak) peak = v;
+      sum += v * v;
+      count++;
+    }
+  }
+  const rms = Math.sqrt(sum / count);
+  if (!rms) return 1;
+  return Math.min(Math.max(target / rms, 0.4), 2, 1 / peak);
+}
+
+// Title, artist, album and track number from an ID3v2.3/2.4 tag (the usual MP3 tag).
+// shortcut: no ID3v1/v2.2, M4A or FLAC tags, the file name is shown instead.
+function readTags(bytes) {
+  const tags = {};
+  if (String.fromCharCode(...bytes.subarray(0, 3)) !== 'ID3') return tags;
+  const version = bytes[3];
+  if (version !== 3 && version !== 4) return tags;
+  const syncsafe = (at) => (bytes[at] << 21) | (bytes[at + 1] << 14) | (bytes[at + 2] << 7) | bytes[at + 3];
+  const plain = (at) => ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
+  const names = { TIT2: 'title', TPE1: 'artist', TALB: 'album', TRCK: 'track' };
+  const encodings = ['windows-1252', 'utf-16', 'utf-16be', 'utf-8'];
+  const end = Math.min(bytes.length, 10 + syncsafe(6));
+  let at = 10;
+  if (bytes[5] & 0x40) at += version === 4 ? syncsafe(at) : plain(at) + 4; // extended header
+  while (at + 10 <= end) {
+    const id = String.fromCharCode(...bytes.subarray(at, at + 4));
+    const size = version === 4 ? syncsafe(at + 4) : plain(at + 4);
+    if (!size || at + 10 + size > end) break;
+    if (names[id]) {
+      const decoder = new TextDecoder(encodings[bytes[at + 10]] || 'utf-8');
+      const value = decoder.decode(bytes.subarray(at + 11, at + 10 + size)).split('\0')[0].trim();
+      if (value) tags[names[id]] = value;
+    }
+    at += 10 + size;
+  }
+  if (tags.track) tags.track = parseInt(tags.track, 10) || 0;
+  return tags;
+}
+
+// Keeps `first` at the front and shuffles the rest.
+function shuffled(ids, first, random = Math.random) {
+  const rest = ids.filter((id) => id !== first);
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
+  }
+  return rest.length === ids.length ? rest : [first, ...rest];
+}
+
+// The queue is {ids, index, original}. `original` is the unshuffled order, or null.
+function setShuffle(queue, on, random) {
+  const current = queue.ids[queue.index];
+  if (on && !queue.original) {
+    return { ids: shuffled(queue.ids, current, random), index: 0, original: queue.ids };
+  }
+  if (!on && queue.original) {
+    return { ids: queue.original, index: Math.max(0, queue.original.indexOf(current)), original: null };
+  }
+  return queue;
+}
+
+// A song appears in the queue only once, so adding it again moves it.
+function enqueue(queue, id, next) {
+  const current = queue.ids[queue.index];
+  if (id === current) return queue;
+  const ids = queue.ids.filter((x) => x !== id);
+  ids.splice(next ? ids.indexOf(current) + 1 : ids.length, 0, id);
+  const original = queue.original && [...queue.original.filter((x) => x !== id), id];
+  return { ids, index: Math.max(0, ids.indexOf(current)), original };
+}
+
+function removeFromQueue(queue, id) {
+  const at = queue.ids.indexOf(id);
+  if (at < 0) return queue;
+  const ids = queue.ids.filter((x) => x !== id);
+  const index = Math.max(0, Math.min(at < queue.index ? queue.index - 1 : queue.index, ids.length - 1));
+  return { ids, index, original: queue.original && queue.original.filter((x) => x !== id) };
+}
+
+if (typeof module !== 'undefined') {
+  module.exports = { trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, removeFromQueue };
+}

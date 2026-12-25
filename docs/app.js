@@ -1,0 +1,319 @@
+const $ = (id) => document.getElementById(id);
+const songs = new Map();
+let queue = { ids: [], index: 0, original: null };
+let playing = false;
+let resumeAt = 0; // position to start from when nothing is loaded yet
+let resumeLength = 0; // that song's length, so the slider looks right before loading
+let view = 'library';
+let sleeper = null;
+let failures = 0;
+
+const engine = createEngine({
+  file: (id) => db.file(id),
+  info: (id) => songs.get(id),
+  even: () => $('even').checked,
+  nextId: () => queue.ids[queue.index + 1],
+  advanced() {
+    queue.index++;
+    failures = 0;
+    songChanged();
+  },
+  ended() {
+    if (queue.index + 1 < queue.ids.length) return jump(queue.index + 1);
+    resumeAt = 0;
+    setPlaying(false);
+  },
+  failed(id, error) {
+    message(`Cannot play "${songs.get(id).title}": ${error.message}`);
+    queue = removeFromQueue(queue, id);
+    engine.refresh();
+    render();
+  },
+});
+
+const message = (text) => { $('message').textContent = text; };
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const currentId = () => queue.ids[queue.index];
+const position = () => (engine.id() === undefined ? resumeAt : engine.position());
+
+// --- Keeping the page alive ----------------------------------------------------------
+// Chrome only keeps a page alive and shows lock screen controls for a media element,
+// so loop a near-silent 10 s WAV next to the Web Audio output.
+function silentWav(seconds = 10, rate = 8000) {
+  const samples = seconds * rate;
+  const data = new DataView(new ArrayBuffer(44 + samples * 2));
+  const text = (at, s) => [...s].forEach((c, i) => data.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); data.setUint32(4, 36 + samples * 2, true); text(8, 'WAVEfmt ');
+  data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, 1, true);
+  data.setUint32(24, rate, true); data.setUint32(28, rate * 2, true);
+  data.setUint16(32, 2, true); data.setUint16(34, 16, true);
+  text(36, 'data'); data.setUint32(40, samples * 2, true);
+  for (let i = 0; i < samples; i++) data.setInt16(44 + i * 2, i % 2, true);
+  return URL.createObjectURL(new Blob([data], { type: 'audio/wav' }));
+}
+const helper = $('helper');
+helper.src = silentWav();
+// A phone call or unplugging pauses the helper; the music follows it. Both events
+// arrive late, so check what the helper is doing now.
+helper.onpause = () => { if (helper.paused && playing) pause(); };
+helper.onplay = () => { if (!helper.paused && !playing) resume(); };
+
+// --- Transport -----------------------------------------------------------------------
+function setPlaying(value) {
+  playing = value;
+  const ctx = engine.context();
+  if (value) { ctx.resume(); helper.play().catch(() => {}); }
+  else { ctx.suspend(); helper.pause(); }
+  $('play').textContent = value ? '⏸' : '▶';
+  $('play').setAttribute('aria-label', value ? 'Pause' : 'Play');
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = value ? 'playing' : 'paused';
+  lockScreenPosition();
+  save();
+}
+
+async function start(offset) {
+  const id = currentId();
+  if (id === undefined) return;
+  setPlaying(true); // first, while the tap still counts as permission to play sound
+  try {
+    await engine.play(id, offset);
+    failures = 0;
+    lockScreenPosition();
+  } catch (error) {
+    message(`Cannot play "${songs.get(id).title}": ${error.message}`);
+    // Skip a broken file, but give up if several in a row fail.
+    if (++failures < 3 && queue.index + 1 < queue.ids.length) jump(queue.index + 1);
+    else { engine.stop(); setPlaying(false); }
+  }
+}
+
+function jump(index) {
+  if (index < 0 || index >= queue.ids.length) return;
+  queue.index = index;
+  resumeAt = 0;
+  engine.stop();
+  songChanged();
+  start(0);
+}
+
+const resume = () => (engine.id() === currentId() ? setPlaying(true) : start(resumeAt));
+const pause = () => { if (playing) setPlaying(false); };
+const toggle = () => (playing ? pause() : resume());
+const skip = () => jump(queue.index + 1);
+const back = () => (position() > 3 || queue.index === 0 ? seek(0) : jump(queue.index - 1));
+
+async function seek(seconds) {
+  resumeAt = seconds;
+  if (engine.id() !== undefined) {
+    await engine.play(currentId(), seconds);
+    lockScreenPosition();
+  }
+  tick();
+  save();
+}
+
+// --- Lock screen ---------------------------------------------------------------------
+function lockScreenPosition() {
+  const duration = engine.duration();
+  if (!('mediaSession' in navigator) || !duration) return;
+  navigator.mediaSession.setPositionState({ duration, position: engine.position() });
+}
+
+if ('mediaSession' in navigator) {
+  const actions = {
+    play: resume, pause, nexttrack: skip, previoustrack: back,
+    seekto: (e) => seek(e.seekTime),
+  };
+  for (const [name, handler] of Object.entries(actions)) navigator.mediaSession.setActionHandler(name, handler);
+}
+
+function songChanged() {
+  const song = songs.get(currentId());
+  if (song && 'mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: song.title, artist: song.artist, album: song.album });
+  }
+  lockScreenPosition();
+  render();
+  save();
+}
+
+// --- Saving (resume where you left off) ----------------------------------------------
+function save() {
+  db.save({ queue, position: position(), length: engine.duration() || resumeLength, even: $('even').checked })
+    .catch((error) => message(`Could not save: ${error.message}`));
+}
+
+// --- Screen --------------------------------------------------------------------------
+function tick() {
+  const duration = engine.duration() || (resumeAt ? resumeLength : 0);
+  const at = position();
+  $('seek').max = duration || 1;
+  $('seek').disabled = !engine.duration();
+  if (document.activeElement !== $('seek')) $('seek').value = at;
+  $('time').textContent = clock(at);
+  $('duration').textContent = duration ? clock(duration) : '';
+}
+
+function library() {
+  const words = $('search').value.toLowerCase();
+  return [...songs.values()]
+    .filter((s) => `${s.title} ${s.artist} ${s.album}`.toLowerCase().includes(words))
+    .sort((a, b) => a.artist.localeCompare(b.artist) || a.album.localeCompare(b.album)
+      || a.track - b.track || a.title.localeCompare(b.title));
+}
+
+function row(song, onTap) {
+  const item = document.createElement('li');
+  if (song.id === currentId()) item.className = 'current';
+  const main = document.createElement('button');
+  main.className = 'song';
+  const title = document.createElement('span');
+  title.textContent = song.title;
+  const detail = document.createElement('small');
+  detail.textContent = [song.artist, song.album].filter(Boolean).join(' · ');
+  main.append(title, detail);
+  main.onclick = onTap;
+  const more = document.createElement('button');
+  more.textContent = '⋯';
+  more.setAttribute('aria-label', `More for ${song.title}`);
+  more.onclick = () => menu(song);
+  item.append(main, more);
+  return item;
+}
+
+function render() {
+  const rows = view === 'library'
+    ? library().map((song, i, list) => row(song, () => {
+      const ids = list.map((s) => s.id);
+      const wasShuffled = queue.original !== null;
+      queue = setShuffle({ ids, index: i, original: null }, wasShuffled);
+      jump(queue.index);
+    }))
+    : queue.ids.map((id, i) => row(songs.get(id), () => jump(i)));
+  $('list').replaceChildren(...rows);
+  $('empty').hidden = songs.size > 0;
+  $('search').hidden = view !== 'library';
+  $('tabLibrary').setAttribute('aria-pressed', view === 'library');
+  $('tabQueue').setAttribute('aria-pressed', view === 'queue');
+  const song = songs.get(currentId());
+  $('title').textContent = song ? song.title : 'Nothing playing';
+  $('artist').textContent = song ? song.artist : '';
+  $('shuffle').setAttribute('aria-pressed', queue.original !== null);
+  tick();
+}
+
+function changeQueue(changed) {
+  queue = changed;
+  engine.refresh();
+  render();
+  save();
+}
+
+function menu(song) {
+  $('menuTitle').textContent = song.title;
+  $('menu').returnValue = '';
+  $('menu').onclose = async () => {
+    const choice = $('menu').returnValue;
+    if (choice === 'next' || choice === 'last') changeQueue(enqueue(queue, song.id, choice === 'next'));
+    if (choice === 'remove' && confirm(`Remove "${song.title}" from this app? The file on your phone stays.`)) {
+      const wasCurrent = song.id === currentId();
+      if (wasCurrent) { pause(); engine.stop(); resumeAt = 0; }
+      await db.remove(song.id);
+      queue = removeFromQueue(queue, song.id);
+      songs.delete(song.id);
+      engine.refresh();
+      songChanged();
+    }
+  };
+  $('menu').showModal();
+}
+
+// --- Import --------------------------------------------------------------------------
+async function details(file) {
+  const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
+  const size = head.length < 10 ? 0 : (head[6] << 21) | (head[7] << 14) | (head[8] << 7) | head[9];
+  const tags = readTags(new Uint8Array(await file.slice(0, 10 + size).arrayBuffer()));
+  return {
+    title: tags.title || file.name.replace(/\.[^.]+$/, ''),
+    artist: tags.artist || '',
+    album: tags.album || '',
+    track: tags.track || 0,
+    name: file.name,
+    size: file.size,
+  };
+}
+
+$('import').onchange = async () => {
+  const files = [...$('import').files];
+  // Asks Android not to delete the library when space runs low.
+  if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
+  const have = new Set([...songs.values()].map((s) => `${s.name}|${s.size}`));
+  let added = 0, skipped = 0, failed = 0;
+  for (const [i, file] of files.entries()) {
+    message(`Importing ${i + 1} of ${files.length}…`);
+    if (have.has(`${file.name}|${file.size}`)) { skipped++; continue; }
+    try {
+      const song = await details(file);
+      song.id = await db.add(song, file);
+      songs.set(song.id, song);
+      have.add(`${file.name}|${file.size}`);
+      added++;
+    } catch (error) {
+      failed++;
+      if (error && error.name === 'QuotaExceededError') { message('Storage is full.'); break; }
+    }
+  }
+  message(`Added ${added}.` + (skipped ? ` ${skipped} already there.` : '') + (failed ? ` ${failed} failed.` : ''));
+  $('import').value = '';
+  render();
+};
+
+// --- Sleep timer ---------------------------------------------------------------------
+// A silent sound that stops after N minutes of audio time. Unlike setTimeout, it is
+// not slowed down in the background. Time spent paused does not count.
+$('sleep').onchange = () => {
+  if (sleeper) { sleeper.onended = null; sleeper.stop(); sleeper = null; }
+  const minutes = +$('sleep').value;
+  if (!minutes) return;
+  const ctx = engine.context();
+  if (!playing) ctx.suspend();
+  sleeper = ctx.createConstantSource();
+  sleeper.offset.value = 0;
+  sleeper.connect(ctx.destination);
+  sleeper.start();
+  sleeper.stop(ctx.currentTime + minutes * 60);
+  sleeper.onended = () => { sleeper = null; $('sleep').value = '0'; pause(); };
+};
+
+// --- Wiring --------------------------------------------------------------------------
+$('play').onclick = toggle;
+$('next').onclick = skip;
+$('prev').onclick = back;
+$('seek').onchange = () => { seek(+$('seek').value); $('seek').blur(); };
+$('shuffle').onclick = () => changeQueue(setShuffle(queue, queue.original === null));
+$('even').onchange = () => { engine.relevel(); save(); };
+$('search').oninput = render;
+$('tabLibrary').onclick = () => { view = 'library'; render(); };
+$('tabQueue').onclick = () => { view = 'queue'; render(); };
+setInterval(() => { if (playing) tick(); }, 500);
+setInterval(() => { if (playing) save(); }, 5000);
+document.addEventListener('visibilitychange', () => { if (document.hidden && songs.size) save(); else tick(); });
+
+(async () => {
+  try {
+    for (const song of await db.songs()) songs.set(song.id, song);
+    const saved = await db.load();
+    if (saved) {
+      $('even').checked = saved.even;
+      queue = saved.queue;
+      for (const id of queue.ids.filter((x) => !songs.has(x))) queue = removeFromQueue(queue, id);
+      resumeAt = saved.position;
+      resumeLength = saved.length;
+    }
+  } catch (error) {
+    message(`Could not open your library: ${error.message}`);
+  }
+  songChanged();
+})();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

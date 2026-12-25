@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Milestone 0 test</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; }
+  label { display: block; margin: 14px 0; }
+  input[type=range] { width: 100%; }
+  button { font: inherit; padding: 14px 20px; margin: 0 8px 8px 0; }
+  pre { white-space: pre-wrap; font-size: 13px; }
+</style>
+<h1>Milestone 0 test</h1>
+<label>First song <input type="file" id="fileA" accept="audio/*"></label>
+<label>Second song <input type="file" id="fileB" accept="audio/*"></label>
+<label>Crossfade: <b id="fadeText"></b><input type="range" id="fade" min="0" max="12" value="0"></label>
+<label><input type="checkbox" id="trim" checked> Trim silence at song edges</label>
+<label><input type="checkbox" id="nearEnd" checked> Start 20 s before the first song ends</label>
+<label><input type="checkbox" id="keepAlive" checked> Background helper (lock screen controls)</label>
+<button id="start">Start</button><button id="pause">Pause / resume</button><button id="stop">Stop</button>
+<h2>Log</h2>
+<button id="copy">Copy log</button>
+<pre id="log"></pre>
+<audio id="helper" loop></audio>
+<script src="lib.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let ctx, run = 0, origin, paused = false;
+
+// The log is saved, so it survives if Android kills the page.
+$('log').textContent = localStorage.getItem('log') || '';
+function log(text) {
+  $('log').textContent += `${new Date().toLocaleTimeString()}  ${text}\n`;
+  localStorage.setItem('log', $('log').textContent);
+}
+const showFade = () => $('fadeText').textContent = +$('fade').value ? `${$('fade').value} s` : 'off (gapless)';
+$('fade').oninput = showFade;
+showFade();
+
+// Chrome only keeps a page alive and shows lock screen controls for a media element,
+// so loop a near-silent 10 s WAV next to the Web Audio output.
+function silentWav(seconds = 10, rate = 8000) {
+  const samples = seconds * rate;
+  const view = new DataView(new ArrayBuffer(44 + samples * 2));
+  const text = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); view.setUint32(4, 36 + samples * 2, true); text(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, 'data'); view.setUint32(40, samples * 2, true);
+  for (let i = 0; i < samples; i++) view.setInt16(44 + i * 2, i % 2, true);
+  return URL.createObjectURL(new Blob([view], { type: 'audio/wav' }));
+}
+const helper = $('helper');
+helper.src = silentWav();
+
+// A phone call or the lock screen pauses the helper; the music follows it.
+function setPaused(value, why) {
+  if (!ctx || paused === value) return;
+  paused = value;
+  value ? ctx.suspend() : ctx.resume();
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = value ? 'paused' : 'playing';
+  log(`${value ? 'paused' : 'resumed'} (${why})`);
+}
+// The event arrives late: ignore it if Start has already restarted the helper.
+helper.onpause = () => { if (helper.paused && $('keepAlive').checked) setPaused(true, 'phone or lock screen'); };
+helper.onplay = () => setPaused(false, 'phone or lock screen');
+if ('mediaSession' in navigator) {
+  navigator.mediaSession.setActionHandler('play', () => { helper.play(); setPaused(false, 'controls'); });
+  navigator.mediaSession.setActionHandler('pause', () => { helper.pause(); setPaused(true, 'controls'); });
+}
+
+async function load(file) {
+  const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+  const [from, to] = $('trim').checked ? trimBounds(channels, buffer.sampleRate) : [0, buffer.duration];
+  return { name: file.name, buffer, from, length: to - from };
+}
+
+function play(song, startAt, offset, fadeIn) {
+  const source = ctx.createBufferSource();
+  const gain = ctx.createGain();
+  source.buffer = song.buffer;
+  source.connect(gain).connect(ctx.destination);
+  if (fadeIn) gain.gain.setValueCurveAtTime(fadeCurve(true), startAt, fadeIn);
+  source.start(startAt, song.from + offset, song.length - offset);
+  return { song, source, gain, startAt, end: startAt + song.length - offset };
+}
+
+// Decodes and schedules the song after `current`. Then waits for `current` to end
+// and repeats. No timers: Chrome slows them down in the background.
+async function queueNext(current, files, index, myRun) {
+  const began = performance.now();
+  const song = await load(files[index % 2]);
+  if (myRun !== run) return;
+  const fade = clampFade(+$('fade').value, current.end - current.startAt, song.length);
+  let startAt = current.end - fade;
+  const late = ctx.currentTime - startAt;
+  if (late > 0) startAt = ctx.currentTime;
+  if (fade && late <= 0) current.gain.gain.setValueCurveAtTime(fadeCurve(false), startAt, fade);
+  const next = play(song, startAt, 0, late > 0 ? 0 : fade);
+  log(`ready: ${song.name} (${Math.round(performance.now() - began)} ms)` +
+      (late > 0 ? `  LATE by ${late.toFixed(2)} s` : ''));
+  current.source.onended = () => {
+    if (myRun !== run) return;
+    // Wall clock minus audio clock: grows if the sound stopped for a while.
+    const lost = (performance.now() - origin.wall) / 1000 - (ctx.currentTime - origin.audio);
+    log(`playing: ${next.song.name}, fade ${fade} s, screen ${document.visibilityState}, clock gap ${lost.toFixed(1)} s`);
+    queueNext(next, files, index + 1, myRun).catch((e) => log(`ERROR: ${e.message}`));
+  };
+}
+
+async function stop() {
+  run++;
+  const old = ctx;
+  ctx = null;
+  paused = false;
+  helper.pause();
+  if (old) await old.close();
+}
+
+$('start').onclick = async () => {
+  const files = [$('fileA').files[0], $('fileB').files[0]];
+  if (!files[0] || !files[1]) return alert('Pick both songs first.');
+  await stop();
+  const myRun = run;
+  $('log').textContent = '';
+  ctx = new AudioContext();
+  const mine = ctx;
+  mine.onstatechange = () => { if (myRun === run) log(`audio engine: ${mine.state}`); };
+  if ($('keepAlive').checked) await helper.play();
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: 'Milestone 0 test' });
+    navigator.mediaSession.playbackState = 'playing';
+  }
+  try {
+    const song = await load(files[0]);
+    if (myRun !== run) return;
+    const offset = $('nearEnd').checked ? Math.max(0, song.length - 20) : 0;
+    const current = play(song, ctx.currentTime + 0.1, offset, 0);
+    origin = { wall: performance.now(), audio: ctx.currentTime };
+    log(`playing: ${song.name}, trimmed start ${Math.round(song.from * 1000)} ms`);
+    await queueNext(current, files, 1, myRun);
+  } catch (e) {
+    log(`ERROR: ${e.message}`);
+  }
+};
+$('pause').onclick = () => {
+  const value = !paused;
+  setPaused(value, 'button');
+  if ($('keepAlive').checked) value ? helper.pause() : helper.play();
+};
+$('stop').onclick = async () => { await stop(); log('stopped'); };
+$('copy').onclick = () => {
+  // navigator.clipboard needs https; selecting the text works over home Wi-Fi.
+  getSelection().selectAllChildren($('log'));
+  document.execCommand('copy');
+};
+</script>
+</html>

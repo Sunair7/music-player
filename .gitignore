@@ -1,0 +1,13 @@
+# Music never goes into git.
+*.mp3
+*.m4a
+*.flac
+*.wav
+*.ogg
+*.aac
+*.opus
+
+# Private project notes and local tool settings.
+PROMPT.md
+PROGRESS.md
+.claude/
