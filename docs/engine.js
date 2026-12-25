@@ -37,7 +37,8 @@ function createEngine(hooks) {
     const buffer = await context().decodeAudioData(await (await hooks.file(id)).arrayBuffer());
     const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
     const [from, to] = trimBounds(channels, buffer.sampleRate);
-    return remember(id, { buffer, from, length: to - from, level: levelGain(channels) });
+    const edges = loudEdges(channels, buffer.sampleRate, from, to);
+    return remember(id, { buffer, from, length: to - from, level: levelGain(channels), ...edges });
   }
 
   function schedule(id, song, startAt, offset, level, fadeIn) {
@@ -78,8 +79,10 @@ function createEngine(hooks) {
       if (mine !== nextToken) return;
       // Tracks of one album keep one volume, so songs that flow together do not jump.
       const album = hooks.info(id).album;
-      const level = album && album === hooks.info(current.id).album ? current.level : song.level;
-      const { startAt, fade } = transition(current, ctx.currentTime, hooks.fade(current.id, id), song.length);
+      const seamless = current.song.loudEnd && song.loudStart;
+      const level = seamless || (album && album === hooks.info(current.id).album) ? current.level : song.level;
+      const wanted = seamless ? 0 : hooks.fade(current.id, id);
+      const { startAt, fade } = transition(current, ctx.currentTime, wanted, song.length);
       if (fade) current.fader.gain.setValueCurveAtTime(fadeCurve(false), startAt, fade);
       next = schedule(id, song, startAt, 0, level, fade);
       // A silent sound that ends when the next song starts, to tell the screen.

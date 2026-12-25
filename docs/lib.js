@@ -2,7 +2,7 @@
 
 // Where the sound really begins and ends, in seconds. MP3 files often carry a few
 // milliseconds of silence at both ends. The cap protects intentional quiet parts.
-function trimBounds(channels, sampleRate, maxTrim = 0.1, threshold = 0.001) {
+function trimBounds(channels, sampleRate, maxTrim = 0.1, threshold = 0.01) {
   const length = channels[0].length;
   const cap = Math.min(length, Math.round(maxTrim * sampleRate));
   const silent = (i) => channels.every((c) => Math.abs(c[i]) < threshold);
@@ -11,6 +11,20 @@ function trimBounds(channels, sampleRate, maxTrim = 0.1, threshold = 0.001) {
   let end = length;
   while (length - end < cap && end > start && silent(end - 1)) end--;
   return [start / sampleRate, end / sampleRate];
+}
+
+// Whether a song is still loud at its very start and very end (above -25 dB).
+// Loud into loud means the two were made to run together, like neighbouring album
+// tracks. A normal ending fades or rings out. Works without any tags.
+function loudEdges(channels, sampleRate, from, to, window = 0.25) {
+  const loud = (start) => {
+    const first = Math.max(0, Math.round(start * sampleRate));
+    const last = Math.min(channels[0].length, first + Math.round(window * sampleRate));
+    let sum = 0, count = 0;
+    for (const c of channels) for (let i = first; i < last; i++, count++) sum += c[i] * c[i];
+    return count > 0 && Math.sqrt(sum / count) > 0.056;
+  };
+  return { loudStart: loud(from), loudEnd: loud(to - window) };
 }
 
 // Volume multiplier that brings a song near a common loudness, without clipping.
@@ -147,5 +161,5 @@ function removeFromQueue(queue, id) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { fadeCurve, transition, isAlbumPair, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, moveInQueue, removeFromQueue };
+  module.exports = { loudEdges, fadeCurve, transition, isAlbumPair, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, moveInQueue, removeFromQueue };
 }
