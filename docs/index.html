@@ -89,8 +89,17 @@
     <button id="playerMore" class="quiet" aria-label="More for this song"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
   </div>
   <div id="art"></div>
-  <h2 id="title"></h2>
-  <p id="artist"></p>
+  <div id="lyrics" hidden>
+    <div id="lyricsLines" tabindex="0" role="region" aria-label="Lyrics"></div>
+    <div class="row">
+      <button id="lyricsAgain">Search again</button>
+      <a id="genius" class="button" target="_blank" rel="noopener noreferrer">Look on Genius</a>
+    </div>
+  </div>
+  <div class="row">
+    <div class="grow"><h2 id="title"></h2><p id="artist"></p></div>
+    <button id="lyricsOpen" aria-pressed="false">Lyrics</button>
+  </div>
   <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Position">
   <div class="row times"><progress class="loadingBar" aria-hidden="true" hidden></progress><span id="time">0:00</span><span id="loading" role="status" hidden>Loading song…</span><span id="duration"></span></div>
   <div class="row transport">
@@ -116,6 +125,8 @@
   <h3>Listening</h3>
   <label class="setting"><span>Even volume<small>Makes loud and quiet songs similar</small></span>
     <input type="checkbox" role="switch" id="even" checked></label>
+  <label class="setting"><span>Find lyrics<small>Sends song names, artists and lengths to lrclib.net</small></span>
+    <input type="checkbox" role="switch" id="findLyrics" checked></label>
   <label class="setting"><span>Sleep timer<small>Pauses the music by itself</small></span>
     <select id="sleep">
       <option value="0">Off</option>
@@ -200,5 +211,6 @@
 <script src="mix.js"></script>
 <script src="engine.js"></script>
 <script src="analyzer.js"></script>
+<script src="lyrics.js"></script>
 <script src="app.js"></script>
 </html>

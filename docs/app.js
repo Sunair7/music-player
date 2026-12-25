@@ -214,11 +214,12 @@ function songChanged() {
   lockScreenPosition();
   render();
   save();
+  lyrics.run();
 }
 
 // --- Saving (resume where you left off) ----------------------------------------------
 function save() {
-  db.save({ queue, position: position(), length: engine.duration() || resumeLength, even: $('even').checked, match: $('match').checked, fade: +$('fade').value })
+  db.save({ queue, position: position(), length: engine.duration() || resumeLength, even: $('even').checked, match: $('match').checked, fade: +$('fade').value, findLyrics: $('findLyrics').checked })
     .catch((error) => message(`Could not save: ${error.message}`));
 }
 
@@ -232,6 +233,7 @@ function tick() {
   $('miniProgress').style.transform = `scaleX(${duration ? Math.min(1, at / duration) : 0})`;
   $('time').textContent = clock(at);
   $('duration').textContent = duration ? clock(duration) : '';
+  followLyrics();
 }
 
 function library() {
@@ -664,6 +666,90 @@ function tickRow(song, isOn, toggle) {
   return item;
 }
 
+// --- Lyrics ------------------------------------------------------------------------------
+const lyrics = createLyrics(songs, {
+  current: () => songs.get(currentId()),
+  // Small files are sound effects, not songs.
+  available: (song) => $('findLyrics').checked && song.size >= SMALL && !(song.linked && (locked || lost)),
+  found(song) { if (song.id === currentId()) showLyrics(); },
+});
+let lyricLines = []; // timed lines on screen
+let shownLyrics; // what is on screen, so it is not rebuilt (and scrolled back) without need
+let touchedAt = 0; // the user scrolls: do not pull the text away
+
+function showLyrics() {
+  const song = songs.get(currentId());
+  if (!song || $('lyrics').hidden) return;
+  const state = song.lyrics || (!$('findLyrics').checked ? 'off' : song.size < SMALL ? 'small' : navigator.onLine ? 'soon' : 'offline');
+  if (shownLyrics && shownLyrics.id === song.id && shownLyrics.state === state) return;
+  shownLyrics = { id: song.id, state };
+  touchedAt = 0;
+  lyricLines = parseLyrics(state.synced);
+  $('genius').href = `https://genius.com/search?q=${encodeURIComponent(`${song.artist} ${song.title}`.trim())}`;
+  const note = {
+    off: 'Finding lyrics is switched off. You can turn it on further down, under Listening.',
+    small: 'This file is too short to look up by itself. Tap “Search again” to try.',
+    soon: 'Looking for lyrics…',
+    offline: 'No internet. The app looks for lyrics as soon as you are online.',
+  }[state] || (state.instrumental ? 'This song has no words.' : state.none ? 'No lyrics found. Try “Search again” with other words.' : '');
+  const add = (tag, text, className = '') => {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    element.className = className;
+    element.dir = 'auto'; // Urdu runs from right to left
+    return element;
+  };
+  if (note) $('lyricsLines').replaceChildren(add('p', note, 'note'));
+  else if (lyricLines.length) {
+    $('lyricsLines').replaceChildren(...lyricLines.map(({ time, text }) => {
+      const line = add('button', text || '♪');
+      line.onclick = () => { touchedAt = 0; seek(time); };
+      return line;
+    }));
+  } else $('lyricsLines').replaceChildren(...state.plain.split('\n').map((text) => add('p', text)));
+  $('lyricsLines').scrollTop = 0;
+  followLyrics();
+}
+
+// Marks the line being sung and keeps it in the middle.
+function followLyrics() {
+  if ($('lyrics').hidden || $('player').hidden || !lyricLines.length) return;
+  const box = $('lyricsLines');
+  const now = box.children[lineAt(lyricLines, position())];
+  const before = box.querySelector('.now');
+  if (now === before || (!now && !before)) return;
+  if (before) before.classList.remove('now');
+  if (!now) return;
+  now.classList.add('now');
+  if (Date.now() - touchedAt > 4000) box.scrollTo({ top: now.offsetTop - (box.clientHeight - now.offsetHeight) / 2, behavior: calm.matches ? 'auto' : 'smooth' });
+}
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+for (const kind of ['pointerdown', 'touchmove', 'wheel']) $('lyricsLines').addEventListener(kind, () => { touchedAt = Date.now(); }, { passive: true });
+
+$('lyricsOpen').onclick = () => {
+  const open = $('lyrics').hidden;
+  $('lyrics').hidden = !open;
+  $('art').hidden = open;
+  $('lyricsOpen').setAttribute('aria-pressed', open);
+  shownLyrics = undefined;
+  showLyrics();
+  lyrics.run();
+};
+$('lyricsAgain').onclick = async () => {
+  const song = songs.get(currentId());
+  const words = await ask({ title: 'Search lyrics', text: 'Type the song and the artist.', value: `${song.title} ${song.artist}`.trim(), ok: 'Search' });
+  if (!words) return;
+  message('Looking for lyrics…');
+  try {
+    message(await lyrics.search(song, words) ? 'Lyrics found.' : 'No lyrics found for that.');
+  } catch {
+    message('Could not reach the lyrics service. Try again later.');
+  }
+};
+$('findLyrics').onchange = () => { save(); showLyrics(); lyrics.run(); };
+addEventListener('online', () => { showLyrics(); lyrics.run(); });
+addEventListener('offline', showLyrics);
+
 // --- Removing many songs ---------------------------------------------------------------
 const SMALL = 1e6; // bytes; sound effects are smaller, songs are not (1 MB is about a minute of MP3)
 const chosen = new Set();
@@ -771,6 +857,7 @@ function render() {
     $('miniArtist').textContent = song.artist;
     showCover($('art'), song);
     showCover($('miniArt'), song);
+    showLyrics();
     const list = playlist(queue.list);
     $('from').textContent = list ? `Playing “${list.name}”` : `Song ${queue.index + 1} of ${queue.ids.length}`;
     const next = songs.get(queue.ids[queue.index + 1]);
@@ -1112,6 +1199,7 @@ async function importNow(items) {
     + (freed ? ` Removed duplicate copies: ${Math.max(1, Math.round(freed / 1e6))} MB freed.` : ''));
   render();
   analyse();
+  lyrics.run();
   return { done, added };
 }
 
@@ -1210,11 +1298,12 @@ $('folderNote').textContent = 'showDirectoryPicker' in window
   : 'This browser cannot play from a folder, so the app copies the songs.';
 $('tabLists').onclick = () => show('lists');
 setInterval(() => { if (playing) tick(); }, 500);
+setInterval(() => { if (playing) followLyrics(); }, 150);
 setInterval(() => { if (playing) save(); }, 5000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && songs.size) save();
   else tick();
-  if (!document.hidden) findNewSongs();
+  if (!document.hidden) { findNewSongs(); lyrics.run(); }
 });
 
 (async () => {
@@ -1227,6 +1316,7 @@ document.addEventListener('visibilitychange', () => {
     if (saved) {
       $('even').checked = saved.even;
       $('match').checked = saved.match ?? true;
+      $('findLyrics').checked = saved.findLyrics ?? true;
       $('fade').value = saved.fade ?? 6;
       showFade();
       queue = saved.queue;

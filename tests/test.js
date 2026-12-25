@@ -203,4 +203,17 @@ for (const [name, title, artist] of [
   ['(Audio).mp3', '(Audio)', ''],
 ]) assert.deepStrictEqual(splitName(name), { title, artist });
 
+// Lyrics (invented words)
+const { parseLyrics, lineAt, pickLyrics } = require('../docs/lib.js');
+const timed = parseLyrics('[ar:Nobody]\n[00:10.50] first\n[00:05.00][01:00.00]again [x]\n[00:20.00]\nno time');
+assert.deepStrictEqual(timed, [{ time: 5, text: 'again [x]' }, { time: 10.5, text: 'first' }, { time: 20, text: '' }, { time: 60, text: 'again [x]' }]);
+assert.deepStrictEqual([0, 5, 12, 99].map((t) => lineAt(timed, t)), [-1, 0, 1, 3]);
+const record = (duration, plainLyrics, syncedLyrics, instrumental = false) => ({ duration, plainLyrics, syncedLyrics, instrumental });
+assert.deepStrictEqual(pickLyrics([record(100, 'a', null), record(102, 'b', '[00:01.00]b')], 100, true), { plain: 'b', synced: '[00:01.00]b' });
+assert.deepStrictEqual(pickLyrics([record(140, 'other', '[00:01.00]other')], 100, true), { plain: 'other', synced: '' }); // another version
+assert.strictEqual(pickLyrics([record(140, 'other', null)], 100, false), null); // maybe another song
+assert.deepStrictEqual(pickLyrics([record(100, null, null, true), record(140, 'w', null)], 100, true), { plain: 'w', synced: '' });
+assert.deepStrictEqual(pickLyrics([record(100, null, null, true)], 100, true), { instrumental: true });
+assert.strictEqual(pickLyrics([], 100, true), null);
+
 console.log('all checks passed');

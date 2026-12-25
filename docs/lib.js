@@ -189,6 +189,40 @@ function removeFromQueue(queue, id) {
   return { ...queue, ids, index, original: queue.original && queue.original.filter((x) => x !== id) };
 }
 
+// Timed lyrics (LRC: "[01:23.45] words") -> [{time, text}] in order.
+function parseLyrics(text) {
+  const lines = [];
+  for (const row of (text || '').split(/\r?\n/)) {
+    const [stamps] = /^(?:\s*\[\d+:\d+(?:[.:]\d+)?\])*/.exec(row);
+    for (const [, minutes, seconds] of stamps.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)) {
+      lines.push({ time: minutes * 60 + Number(seconds.replace(':', '.')), text: row.slice(stamps.length).trim() });
+    }
+  }
+  return lines.sort((a, b) => a.time - b.time);
+}
+
+// The line being sung, -1 before the first one.
+const lineAt = (lines, time) => lines.findLastIndex((x) => x.time <= time);
+
+// The best of the records found. Another length means another version of the song: then the
+// times would be wrong, so only the words are used. sure = the artist is known; without that
+// the length has to match, or it may be a different song with the same name.
+function pickLyrics(records, length, sure) {
+  const off = (r) => Math.abs(r.duration - length);
+  const close = (r) => off(r) <= 3;
+  const words = (r) => r.plainLyrics || r.syncedLyrics;
+  const rank = (r) => (!words(r) ? 3 : !close(r) ? 2 : r.syncedLyrics ? 0 : 1);
+  const [best] = records
+    .filter((r) => (words(r) ? sure || close(r) : r.instrumental && close(r)))
+    .sort((a, b) => rank(a) - rank(b) || off(a) - off(b));
+  if (!best) return null;
+  if (!words(best)) return { instrumental: true };
+  return {
+    plain: best.plainLyrics || parseLyrics(best.syncedLyrics).map((x) => x.text).join('\n'),
+    synced: (close(best) && best.syncedLyrics) || '',
+  };
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { splitName, pairKey, listFade, linkedPairs, removeFromList, loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue };
+  module.exports = { parseLyrics, lineAt, pickLyrics, splitName, pairKey, listFade, linkedPairs, removeFromList, loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue };
 }

@@ -90,6 +90,13 @@ nav button[aria-current] { color: var(--accent); font-weight: 600; }
 #from { text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #art { display: grid; place-items: center; margin: 8px 0 20px; }
 #art .cover { width: min(100%, 34dvh); height: auto; aspect-ratio: 1; border-radius: 16px; font-size: 88px; }
+#lyricsLines { height: 44dvh; overflow-y: auto; margin: 8px 0; position: relative; }
+#lyricsLines > * { display: block; width: 100%; padding: 8px 4px; font-size: 20px; line-height: 1.35; font-weight: 600; text-align: start; overflow-wrap: anywhere; }
+#lyricsLines > button { background: none; color: var(--dim); min-height: 44px; }
+#lyricsLines > .now { color: var(--accent); }
+#lyricsLines > .note { color: var(--dim); font-size: 16px; font-weight: 400; }
+#lyrics > .row { margin-bottom: 16px; }
+#lyrics > .row > * { flex: 1; font-size: 14px; }
 #title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 24px; }
 #artist { color: var(--dim); min-height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #seek { margin-top: 12px; }
@@ -138,4 +145,4 @@ dialog button[value='']:last-child { background: none; }
   @keyframes rise { from { transform: translateY(40px); } }
 }
 /* A phone lying sideways: the controls matter more than the picture */
-@media (max-height: 520px) { #art { display: none; } }
+@media (max-height: 520px) { #art { display: none; } #lyricsLines { height: 60dvh; } }

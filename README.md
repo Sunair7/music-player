@@ -35,6 +35,12 @@ To release an update, commit and push to `main`. The app picks it up the next ti
 - **Choose files**: the app keeps its own copy. Use it for loose files in Downloads.
 - Already have copies in the app? Choose the folder with the same songs, and the app drops its copies.
 
+## Lyrics
+
+Tap **Lyrics** in the player. When online, the app looks up lyrics at [LRCLIB](https://lrclib.net) (free, no account) and keeps them for offline use. Timed lyrics follow the song, and tapping a line jumps to it. Wrong or missing? Use **Search again** or **Look on Genius**.
+
+Only the song's title, artist and length are sent, never the music. Switch it off with **Find lyrics** in the player.
+
 ## Phone checklist
 
 1. Choose your music folder and play a song. Close the app fully, reopen it and play again. If it asks for access to the folder, tap **Allow**.
