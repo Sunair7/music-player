@@ -7,6 +7,7 @@ let resumeLength = 0; // that song's length, so the slider looks right before lo
 let view = 'library';
 let sleeper = null;
 let failures = 0;
+let starts = 0; // only the newest request controls the loading bar
 
 const engine = createEngine({
   file: (id) => db.file(id),
@@ -75,6 +76,9 @@ async function start(offset) {
   const id = currentId();
   if (id === undefined) return;
   setPlaying(true); // first, while the tap still counts as permission to play sound
+  const mine = ++starts;
+  // Songs already decoded start at once, so wait a moment before showing the bar.
+  const slow = setTimeout(() => { if (mine === starts) $('loading').hidden = false; }, 150);
   try {
     await engine.play(id, offset);
     failures = 0;
@@ -84,6 +88,9 @@ async function start(offset) {
     // Skip a broken file, but give up if several in a row fail.
     if (++failures < 3 && queue.index + 1 < queue.ids.length) jump(queue.index + 1);
     else { engine.stop(); setPlaying(false); }
+  } finally {
+    clearTimeout(slow);
+    if (mine === starts) $('loading').hidden = true;
   }
 }
 
@@ -314,6 +321,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && son
     message(`Could not open your library: ${error.message}`);
   }
   songChanged();
+  if (currentId() !== undefined) engine.preload(currentId());
 })();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

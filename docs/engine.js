@@ -7,19 +7,28 @@
 function createEngine(hooks) {
   let ctx, current, next;
   let token = 0, nextToken = 0;
+  // The last decoded songs (previous, current, next), so skipping to them is instant.
+  // Each takes tens of MB of memory, so only three are kept.
+  const cache = new Map();
 
   function context() {
     if (!ctx) ctx = new AudioContext();
     return ctx;
   }
 
+  function remember(id, song) {
+    cache.delete(id);
+    cache.set(id, song);
+    if (cache.size > 3) cache.delete(cache.keys().next().value);
+    return song;
+  }
+
   async function load(id) {
-    const ready = [current, next].find((t) => t && t.id === id);
-    if (ready) return ready.song;
+    if (cache.has(id)) return remember(id, cache.get(id));
     const buffer = await context().decodeAudioData(await (await hooks.file(id)).arrayBuffer());
     const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
     const [from, to] = trimBounds(channels, buffer.sampleRate);
-    return { buffer, from, length: to - from, level: levelGain(channels) };
+    return remember(id, { buffer, from, length: to - from, level: levelGain(channels) });
   }
 
   function schedule(id, song, startAt, offset, level) {
@@ -87,6 +96,8 @@ function createEngine(hooks) {
   return {
     context,
     stop,
+    // Decodes ahead of time. A failure shows up again when the song is played.
+    preload(id) { load(id).catch(() => {}); },
     async play(id, offset = 0) {
       const mine = ++token;
       const song = await load(id);
