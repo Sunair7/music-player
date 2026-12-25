@@ -131,6 +131,23 @@ function shuffled(ids, first, random = Math.random) {
 
 // The queue is {ids, index, original, mode}. `original` is the order before Shuffle or
 // Smart (`mode`), or null. `arrange(ids, current)` returns the new order, current first.
+// Playlists: {id, name, ids, fades}. A crossfade belongs to a pair of songs, so one song
+// can blend differently in each playlist and a pair keeps its value when it is moved.
+const pairKey = (a, b) => `${a}>${b}`;
+const listFade = (list, a, b) => (list ? list.fades[pairKey(a, b)] : undefined);
+
+// Neighbours with a saved crossfade, as song -> next song.
+function linkedPairs(list) {
+  const links = new Map();
+  if (list) list.ids.forEach((id, i) => { if (listFade(list, id, list.ids[i + 1]) !== undefined) links.set(id, list.ids[i + 1]); });
+  return links;
+}
+
+function removeFromList(list, id) {
+  const fades = Object.fromEntries(Object.entries(list.fades).filter(([key]) => !key.split('>').includes(String(id))));
+  return { ...list, ids: list.ids.filter((x) => x !== id), fades };
+}
+
 function setOrder(queue, mode, arrange) {
   const current = queue.ids[queue.index];
   const base = queue.original || queue.ids;
@@ -164,5 +181,5 @@ function removeFromQueue(queue, id) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue };
+  module.exports = { pairKey, listFade, linkedPairs, removeFromList, loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue };
 }

@@ -1,6 +1,6 @@
 // Run with: node tests/test.js
 const assert = require('node:assert');
-const { loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue } = require('../docs/lib.js');
+const { pairKey, listFade, linkedPairs, removeFromList, loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue } = require('../docs/lib.js');
 
 // Trimming
 const song = new Float32Array(1000).fill(0.5);
@@ -183,5 +183,14 @@ assert.strictEqual(sorted[0], 500);
 assert.deepStrictEqual([...sorted].sort((a, b) => a - b), everyId);
 assert(total(sorted) < total(everyId) / 5, `${total(sorted)} against ${total(everyId)}`);
 console.log(`smart order of 1000 songs: ${took} ms, clash ${Math.round(total(everyId))} -> ${Math.round(total(sorted))}`);
+
+// Playlists: a crossfade belongs to a pair, and 0 (off) counts as saved.
+const mixtape = { id: 1, name: 'x', ids: [1, 2, 11, 3], fades: { [pairKey(1, 2)]: 0.5, [pairKey(2, 11)]: 0, [pairKey(3, 1)]: 4 } };
+assert.strictEqual(listFade(mixtape, 1, 2), 0.5);
+assert.strictEqual(listFade(mixtape, 2, 11), 0);
+assert.strictEqual(listFade(mixtape, 2, 1), undefined);
+assert.strictEqual(listFade(undefined, 1, 2), undefined);
+assert.deepStrictEqual([...linkedPairs(mixtape)], [[1, 2], [2, 11]]); // 3 and 1 are not neighbours
+assert.deepStrictEqual(removeFromList(mixtape, 1), { id: 1, name: 'x', ids: [2, 11, 3], fades: { '2>11': 0 } });
 
 console.log('all checks passed');

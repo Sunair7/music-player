@@ -6,23 +6,33 @@ body { margin: 0; display: flex; flex-direction: column; height: 100dvh; backgro
 button, .button, select, input[type=search] { font: inherit; color: var(--text); background: var(--panel); border: 0; border-radius: 8px; min-height: 44px; padding: 8px 14px; }
 button[aria-pressed=true] { background: var(--accent); color: var(--bg); }
 :focus-visible, .button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+header button, header .button { padding: 8px 10px; }
 header { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; }
 header .button { margin-left: auto; display: inline-flex; align-items: center; position: relative; }
 header .button input { position: absolute; opacity: 0; inset: 0; width: 100%; }
+h2 { margin: 12px 0 8px; font-size: 18px; overflow-wrap: anywhere; }
+.tools { flex-wrap: wrap; margin: 8px 0; }
+#pickCount { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#pickTools { flex-wrap: nowrap; position: sticky; top: 0; margin: 0; padding: 8px 0; background: var(--bg); justify-content: space-between; }
 #search { width: 100%; }
 main { flex: 1; overflow-y: auto; padding: 0 12px; }
 #message:empty, #analysing:empty { display: none; }
-#message, #analysing, small, #empty { color: var(--dim); }
+#message, #analysing, small, #empty, #hint { color: var(--dim); }
 ul { list-style: none; margin: 0; padding: 0; }
-li { display: flex; gap: 4px; }
+li { display: flex; flex-wrap: wrap; gap: 4px; }
 li button { background: none; }
 li.dragged { background: var(--panel); border-radius: 8px; }
 .handle { touch-action: none; cursor: grab; color: var(--dim); }
 .cover { width: 44px; height: 44px; flex: none; align-self: center; border-radius: 6px; object-fit: cover; }
 .cover:not([src]) { background: var(--panel); }
 .now { flex: 1; min-width: 0; }
-li .song { flex: 1; min-width: 0; text-align: left; padding-left: 4px; }
+li .song { flex: 1 1 0; min-width: 0; text-align: left; padding-left: 4px; }
 .song span, .song small, #title, #artist { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+li .pair { width: 100%; padding-left: 60px; text-align: left; font-size: 14px; color: var(--dim); }
+li .pair.set { color: var(--accent); }
+li.picked .song { background: none; color: var(--text); }
+li.picked .song span::before { content: '✓ '; }
+li.picked .song span { color: var(--accent); }
 li.current .song span { color: var(--accent); }
 footer { background: var(--panel); padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
 footer button, footer select { background: var(--bg); }

@@ -1,10 +1,12 @@
 const $ = (id) => document.getElementById(id);
 const songs = new Map();
+let playlists = []; // {id, name, ids, fades}
+let opened = null; // id of the playlist on screen
 let queue = { ids: [], index: 0, original: null };
 let playing = false;
 let resumeAt = 0; // position to start from when nothing is loaded yet
 let resumeLength = 0; // that song's length, so the slider looks right before loading
-let view = 'library';
+let view = 'library'; // or queue, lists, list (one playlist), pick (choosing its songs)
 let sleeper = null;
 let failures = 0;
 let starts = 0; // only the newest request controls the loading bar
@@ -13,7 +15,8 @@ const engine = createEngine({
   file: (id) => db.file(id),
   info: (id) => songs.get(id),
   even: () => $('even').checked,
-  fade: (from, to, seamless) => fadeBetween(songs.get(from), songs.get(to), seamless, +$('fade').value),
+  fade: (from, to, seamless) => listFade(playlist(queue.list), from, to)
+    ?? fadeBetween(songs.get(from), songs.get(to), seamless, +$('fade').value),
   beats: (id, duration) => ($('match').checked ? beatTimes(songs.get(id), duration) : []),
   nextId: () => queue.ids[queue.index + 1],
   advanced() {
@@ -36,6 +39,7 @@ const engine = createEngine({
 
 const message = (text) => { $('message').textContent = text; };
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const playlist = (id) => playlists.find((list) => list.id === id);
 const currentId = () => queue.ids[queue.index];
 function showFade() { $('fadeText').textContent = +$('fade').value ? `${$('fade').value} s` : 'off'; }
 const position = () => (engine.id() === undefined ? resumeAt : engine.position());
@@ -286,6 +290,7 @@ $('songFade').oninput = showSongFade;
 
 function editFade(song) {
   $('songFadeTitle').textContent = song.title;
+  $('songFadeList').textContent = '';
   // Saving also ties the song to the one that follows it now, so Smart keeps the pair.
   const at = queue.ids.indexOf(song.id);
   const next = songs.get((at >= 0 && queue.ids[at + 1]) || song.into);
@@ -309,33 +314,59 @@ function editFade(song) {
   $('fadeDialog').showModal();
 }
 
+// The same dialog for one pair in a playlist.
+function editPair(list, song, next) {
+  $('songFadeTitle').textContent = song.title;
+  $('songFadeList').textContent = `Only in the playlist “${list.name}”`;
+  $('songFadeNext').textContent = next.title;
+  $('songFade').value = listFade(list, song.id, next.id) ?? song.fade ?? 0.5;
+  showSongFade();
+  $('fadeDialog').returnValue = '';
+  $('fadeDialog').onclose = () => {
+    const choice = $('fadeDialog').returnValue;
+    if (choice === 'save') list.fades[pairKey(song.id, next.id)] = +$('songFade').value;
+    else if (choice === 'auto') delete list.fades[pairKey(song.id, next.id)];
+    else return;
+    saveLists();
+    if (queue.list === list.id) engine.refade();
+    render();
+  };
+  $('fadeDialog').showModal();
+}
+
 // --- Shuffle and Smart order ---------------------------------------------------------
 // Queues saved before Smart existed have no mode; they were shuffled.
 const orderMode = () => (queue.original ? queue.mode || 'shuffle' : null);
 
-// b belongs right after a: linked by the user, or neighbouring tracks of one album.
-const follows = (a, b) => (songs.has(a.into) ? a.into === b.id : isAlbumPair(a, b));
-
 function ordered(from, mode) {
+  const links = linkedPairs(playlist(from.list));
+  // b belongs right after a: linked in the playlist or by the song's own crossfade,
+  // or neighbouring tracks of one album.
+  const follows = (a, b) => {
+    const into = links.get(a.id) ?? a.into;
+    return songs.has(into) ? into === b.id : isAlbumPair(a, b);
+  };
   if (mode === 'smart') {
     const waiting = from.ids.filter((id) => !songs.get(id).analysis).length;
     message(waiting ? `${waiting} songs are not analysed yet. Tap Smart twice later to include them.` : '');
   }
-  return setOrder(from, mode, mode === 'smart'
+  const result = setOrder(from, mode, mode === 'smart'
     ? (ids, first) => smartOrder(ids, first, (id) => songs.get(id), follows)
     : shuffled);
+  return { ...result, list: from.list }; // still the same playlist, with its crossfades
 }
 
-// --- Drag to reorder the queue -------------------------------------------------------
+// --- Drag to reorder a list ---------------------------------------------------------
 let dragging = false;
 
-function handle(item, from) {
+// moveTo(to) is called with the row's new place.
+function handle(item, from, count, moveTo) {
   const button = document.createElement('button');
   button.className = 'handle';
   button.textContent = '≡';
   button.setAttribute('aria-label', 'Move: drag, or use the up and down arrow keys');
   const move = (to) => {
-    if (to >= 0 && to < queue.ids.length && to !== from) changeQueue(moveInQueue(queue, from, to));
+    if (to >= 0 && to < count && to !== from) moveTo(to);
   };
   button.onkeydown = (event) => {
     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
@@ -376,24 +407,161 @@ function handle(item, from) {
   return button;
 }
 
-function render() {
-  const rows = view === 'library'
-    ? library().map((song, i, list) => row(song, () => {
-      const ids = list.map((s) => s.id);
-      queue = ordered({ ids, index: i, original: null }, orderMode());
-      jump(queue.index);
-    }))
-    : queue.ids.map((id, i) => {
-      const item = row(songs.get(id), () => jump(i));
-      item.prepend(handle(item, i));
+// --- Playlists -----------------------------------------------------------------------
+function saveLists() {
+  db.saveLists(playlists).catch((error) => message(`Could not save the playlist: ${error.message}`));
+}
+
+function show(name) {
+  view = name;
+  message('');
+  render();
+  document.querySelector('main').scrollTop = 0;
+}
+
+// The saved order counts, so a playlist never starts shuffled.
+function playFrom(list, index) {
+  if (!list.ids.length) return;
+  queue = { ids: [...list.ids], index, original: null, list: list.id };
+  jump(index);
+}
+
+function changeList(list, ids) {
+  // If this playlist is playing as saved, the queue follows the change.
+  const following = queue.list === list.id && !queue.original
+    && String(queue.ids) === String(list.ids) && ids.includes(currentId());
+  if (following) queue = { ...queue, ids: [...ids], index: ids.indexOf(currentId()) };
+  list.ids = ids;
+  saveLists();
+  if (following) { engine.refresh(); save(); }
+}
+
+function addList(ids, fades) {
+  const name = (prompt('Name of the playlist:') || '').trim();
+  if (!name) return;
+  const list = { id: Date.now(), name, ids, fades };
+  playlists.push(list);
+  saveLists();
+  opened = list.id;
+  show(ids.length ? 'list' : 'pick');
+}
+
+function showPickCount(list) {
+  const count = list.ids.length;
+  $('pickCount').textContent = `${count} ${count === 1 ? 'song' : 'songs'} in “${list.name}”`;
+}
+
+$('newList').onclick = () => addList([], {});
+$('saveQueue').onclick = () => {
+  const from = playlist(queue.list); // a changed playlist keeps its crossfades
+  addList([...queue.ids], from ? { ...from.fades } : {});
+};
+$('playList').onclick = () => playFrom(playlist(opened), 0);
+$('pickSongs').onclick = () => show('pick');
+$('pickDone').onclick = () => show('list');
+$('renameList').onclick = () => {
+  const list = playlist(opened);
+  const name = (prompt('New name:', list.name) || '').trim();
+  if (!name) return;
+  list.name = name;
+  saveLists();
+  render();
+};
+$('deleteList').onclick = () => {
+  const list = playlist(opened);
+  if (!confirm(`Delete the playlist "${list.name}" and its crossfades? The songs stay in the app.`)) return;
+  playlists = playlists.filter((other) => other !== list);
+  saveLists();
+  engine.refade();
+  show('lists');
+};
+
+const screens = {
+  library: () => library().map((song, i, all) => row(song, () => {
+    queue = ordered({ ids: all.map((s) => s.id), index: i, original: null }, orderMode());
+    jump(queue.index);
+  })),
+  queue: () => queue.ids.map((id, i) => {
+    const item = row(songs.get(id), () => jump(i));
+    item.prepend(handle(item, i, queue.ids.length, (to) => changeQueue(moveInQueue(queue, i, to))));
+    return item;
+  }),
+  lists: () => playlists.map((list) => {
+    const item = document.createElement('li');
+    const open = document.createElement('button');
+    open.className = 'song';
+    const name = document.createElement('span');
+    name.textContent = list.name;
+    const count = document.createElement('small');
+    count.textContent = `${list.ids.length} ${list.ids.length === 1 ? 'song' : 'songs'}`;
+    open.append(name, count);
+    open.onclick = () => { opened = list.id; show('list'); };
+    item.append(open);
+    return item;
+  }),
+  list: () => {
+    const list = playlist(opened);
+    return list.ids.map((id, i) => {
+      const song = songs.get(id), next = songs.get(list.ids[i + 1]);
+      const item = row(song, () => playFrom(list, i));
+      item.prepend(handle(item, i, list.ids.length, (to) => {
+        changeList(list, moveInQueue({ ids: list.ids, index: 0 }, i, to).ids);
+        render();
+      }));
+      if (next) {
+        const fade = listFade(list, id, next.id);
+        const pair = document.createElement('button');
+        pair.className = fade === undefined ? 'pair' : 'pair set';
+        pair.textContent = `↓ Crossfade: ${fade === undefined ? 'automatic' : fade ? `${fade} s` : 'off'}`;
+        pair.setAttribute('aria-label', `${pair.textContent.slice(2)}, from ${song.title} into ${next.title}`);
+        pair.onclick = () => editPair(list, song, next);
+        item.append(pair);
+      }
       return item;
     });
+  },
+  pick: () => {
+    const list = playlist(opened);
+    return library().map((song) => {
+      const mark = () => {
+        const picked = list.ids.includes(song.id);
+        item.classList.toggle('picked', picked);
+        item.querySelector('.song').setAttribute('aria-pressed', picked);
+        showPickCount(list);
+      };
+      const item = row(song, () => {
+        changeList(list, list.ids.includes(song.id) ? list.ids.filter((x) => x !== song.id) : [...list.ids, song.id]);
+        mark();
+      });
+      item.lastChild.remove(); // no menu while choosing
+      mark();
+      return item;
+    });
+  },
+};
+
+const hints = {
+  lists: () => (playlists.length ? '' : 'No playlists yet. A playlist keeps your songs in order, with a crossfade for each pair.'),
+  list: () => (playlist(opened).ids.length ? '' : 'This playlist is empty. Tap “Pick songs”.'),
+  pick: () => 'Tap songs in the order you want them. Tap again to take one out.',
+};
+
+function render() {
+  const rows = screens[view]();
   // Rebuilding the list in the middle of a drag would drop the row being held.
   if (!dragging) $('list').replaceChildren(...rows);
   $('empty').hidden = songs.size > 0;
-  $('search').hidden = view !== 'library';
+  $('search').hidden = view !== 'library' && view !== 'pick';
+  $('listsTools').hidden = view !== 'lists';
+  $('saveQueue').disabled = !queue.ids.length;
+  $('listTools').hidden = view !== 'list';
+  if (view === 'list') $('listName').textContent = playlist(opened).name;
+  $('pickTools').hidden = view !== 'pick';
+  $('hint').textContent = songs.size && hints[view] ? hints[view]() : '';
+  $('hint').hidden = !$('hint').textContent;
   $('tabLibrary').setAttribute('aria-pressed', view === 'library');
   $('tabQueue').setAttribute('aria-pressed', view === 'queue');
+  $('tabLists').setAttribute('aria-pressed', ['lists', 'list', 'pick'].includes(view));
   const song = songs.get(currentId());
   $('title').textContent = song ? song.title : 'Nothing playing';
   $('artist').textContent = song ? song.artist : '';
@@ -412,17 +580,32 @@ function changeQueue(changed) {
 }
 
 function menu(song) {
+  const list = view === 'list' ? playlist(opened) : null;
   $('menuTitle').textContent = song.title;
+  $('unlist').hidden = !list;
+  $('menuFade').hidden = Boolean(list); // the playlist has its own, between the songs
   $('menu').returnValue = '';
   $('menu').onclose = async () => {
     const choice = $('menu').returnValue;
     if (choice === 'tempo') editTempo(song);
-    if (choice === 'fade') editFade(song);
+    if (choice === 'fade') {
+      // In a playing playlist this pair's crossfade is the playlist's.
+      const from = playlist(queue.list);
+      const next = songs.get(queue.ids[queue.ids.indexOf(song.id) + 1]);
+      if (from && next && queue.ids.includes(song.id) && from.ids.includes(song.id) && from.ids.includes(next.id)) editPair(from, song, next);
+      else editFade(song);
+    }
+    if (choice === 'unlist') {
+      changeList(list, list.ids.filter((x) => x !== song.id));
+      render();
+    }
     if (choice === 'next' || choice === 'last') changeQueue(enqueue(queue, song.id, choice === 'next'));
     if (choice === 'remove' && confirm(`Remove "${song.title}" from this app? The file on your phone stays.`)) {
       const wasCurrent = song.id === currentId();
       if (wasCurrent) { pause(); engine.stop(); resumeAt = 0; }
       queue = removeFromQueue(queue, song.id);
+      playlists = playlists.map((one) => removeFromList(one, song.id));
+      saveLists();
       songs.delete(song.id); // first, so the analysis cannot save it again
       await db.remove(song.id);
       URL.revokeObjectURL(covers.get(song.id));
@@ -547,6 +730,7 @@ $('fade').onchange = () => { engine.refade(); save(); };
 $('search').oninput = render;
 $('tabLibrary').onclick = () => { view = 'library'; render(); };
 $('tabQueue').onclick = () => { view = 'queue'; render(); };
+$('tabLists').onclick = () => show('lists');
 setInterval(() => { if (playing) tick(); }, 500);
 setInterval(() => { if (playing) save(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (document.hidden && songs.size) save(); else tick(); });
@@ -554,6 +738,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && son
 (async () => {
   try {
     for (const song of await db.songs()) songs.set(song.id, song);
+    playlists = (await db.lists() || []).map((list) => ({ ...list, ids: list.ids.filter((id) => songs.has(id)) }));
     const saved = await db.load();
     if (saved) {
       $('even').checked = saved.even;

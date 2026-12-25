@@ -11,6 +11,7 @@
 <header>
   <button id="tabLibrary">Library</button>
   <button id="tabQueue">Queue</button>
+  <button id="tabLists">Playlists</button>
   <label class="button">Add songs<input type="file" id="import" accept="audio/*" multiple></label>
   <input type="search" id="search" placeholder="Search" aria-label="Search">
 </header>
@@ -19,6 +20,24 @@
   <p id="message" role="status"></p>
   <p id="analysing"></p>
   <p id="empty" hidden>No songs yet. Tap “Add songs” and pick MP3s from your Downloads folder.</p>
+  <div id="listsTools" class="row tools" hidden>
+    <button id="newList">New playlist</button>
+    <button id="saveQueue">Save queue as playlist</button>
+  </div>
+  <div id="listTools" hidden>
+    <h2 id="listName"></h2>
+    <div class="row tools">
+      <button id="playList">Play</button>
+      <button id="pickSongs">Pick songs</button>
+      <button id="renameList">Rename</button>
+      <button id="deleteList">Delete</button>
+    </div>
+  </div>
+  <div id="pickTools" class="row tools" hidden>
+    <span id="pickCount" role="status"></span>
+    <button id="pickDone">Done</button>
+  </div>
+  <p id="hint" hidden></p>
   <ul id="list"></ul>
 </main>
 
@@ -59,10 +78,11 @@
 <dialog id="menu">
   <form method="dialog">
     <p id="menuTitle"></p>
-    <button value="fade">Crossfade after this song</button>
+    <button value="fade" id="menuFade">Crossfade after this song</button>
     <button value="tempo">Tempo and key</button>
     <button value="next">Play next</button>
     <button value="last">Add to end of queue</button>
+    <button value="unlist" id="unlist">Remove from playlist</button>
     <button value="remove">Remove from app</button>
     <button value="">Cancel</button>
   </form>
@@ -71,6 +91,7 @@
 <dialog id="fadeDialog">
   <form method="dialog">
     <p id="songFadeTitle"></p>
+    <small id="songFadeList"></small>
     <label>Crossfade into <b id="songFadeNext"></b> <small id="songFadeText"></small>
       <input type="range" id="songFade" min="0" max="12" step="0.1"></label>
     <button value="save">Save</button>

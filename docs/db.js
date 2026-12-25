@@ -39,5 +39,7 @@ const db = (() => {
     }),
     load: () => run(['state'], 'readonly', (tx) => tx.objectStore('state').get('player')),
     save: (value) => run(['state'], 'readwrite', (tx) => tx.objectStore('state').put(value, 'player')),
+    lists: () => run(['state'], 'readonly', (tx) => tx.objectStore('state').get('playlists')),
+    saveLists: (value) => run(['state'], 'readwrite', (tx) => tx.objectStore('state').put(value, 'playlists')),
   };
 })();
