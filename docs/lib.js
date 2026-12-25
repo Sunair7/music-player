@@ -129,16 +129,13 @@ function shuffled(ids, first, random = Math.random) {
   return rest.length === ids.length ? rest : [first, ...rest];
 }
 
-// The queue is {ids, index, original}. `original` is the unshuffled order, or null.
-function setShuffle(queue, on, random) {
+// The queue is {ids, index, original, mode}. `original` is the order before Shuffle or
+// Smart (`mode`), or null. `arrange(ids, current)` returns the new order, current first.
+function setOrder(queue, mode, arrange) {
   const current = queue.ids[queue.index];
-  if (on && !queue.original) {
-    return { ids: shuffled(queue.ids, current, random), index: 0, original: queue.ids };
-  }
-  if (!on && queue.original) {
-    return { ids: queue.original, index: Math.max(0, queue.original.indexOf(current)), original: null };
-  }
-  return queue;
+  const base = queue.original || queue.ids;
+  if (mode) return { ids: arrange(base, current), index: 0, original: base, mode };
+  return { ids: base, index: Math.max(0, base.indexOf(current)), original: null };
 }
 
 // A song appears in the queue only once, so adding it again moves it.
@@ -148,14 +145,14 @@ function enqueue(queue, id, next) {
   const ids = queue.ids.filter((x) => x !== id);
   ids.splice(next ? ids.indexOf(current) + 1 : ids.length, 0, id);
   const original = queue.original && [...queue.original.filter((x) => x !== id), id];
-  return { ids, index: Math.max(0, ids.indexOf(current)), original };
+  return { ...queue, ids, index: Math.max(0, ids.indexOf(current)), original };
 }
 
 function moveInQueue(queue, from, to) {
   const current = queue.ids[queue.index];
   const ids = [...queue.ids];
   ids.splice(to, 0, ...ids.splice(from, 1));
-  return { ids, index: Math.max(0, ids.indexOf(current)), original: queue.original };
+  return { ...queue, ids, index: Math.max(0, ids.indexOf(current)) };
 }
 
 function removeFromQueue(queue, id) {
@@ -163,9 +160,9 @@ function removeFromQueue(queue, id) {
   if (at < 0) return queue;
   const ids = queue.ids.filter((x) => x !== id);
   const index = Math.max(0, Math.min(at < queue.index ? queue.index - 1 : queue.index, ids.length - 1));
-  return { ids, index, original: queue.original && queue.original.filter((x) => x !== id) };
+  return { ...queue, ids, index, original: queue.original && queue.original.filter((x) => x !== id) };
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, moveInQueue, removeFromQueue };
+  module.exports = { loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue };
 }

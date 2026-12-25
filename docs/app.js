@@ -284,19 +284,44 @@ $('songFade').oninput = showSongFade;
 
 function editFade(song) {
   $('songFadeTitle').textContent = song.title;
+  // Saving also ties the song to the one that follows it now, so Smart keeps the pair.
+  const at = queue.ids.indexOf(song.id);
+  const next = songs.get((at >= 0 && queue.ids[at + 1]) || song.into);
+  $('songFadeNext').textContent = next ? next.title : 'the next song';
   $('songFade').value = song.fade ?? 0.5;
   showSongFade();
   $('fadeDialog').returnValue = '';
   $('fadeDialog').onclose = async () => {
     const choice = $('fadeDialog').returnValue;
-    if (choice === 'save') song.fade = +$('songFade').value;
-    else if (choice === 'auto') delete song.fade;
-    else return;
+    if (choice === 'save') {
+      song.fade = +$('songFade').value;
+      if (next) song.into = next.id;
+    } else if (choice === 'auto') {
+      delete song.fade;
+      delete song.into;
+    } else return;
     await db.update(song);
     engine.refade();
     render();
   };
   $('fadeDialog').showModal();
+}
+
+// --- Shuffle and Smart order ---------------------------------------------------------
+// Queues saved before Smart existed have no mode; they were shuffled.
+const orderMode = () => (queue.original ? queue.mode || 'shuffle' : null);
+
+// b belongs right after a: linked by the user, or neighbouring tracks of one album.
+const follows = (a, b) => (songs.has(a.into) ? a.into === b.id : isAlbumPair(a, b));
+
+function ordered(from, mode) {
+  if (mode === 'smart') {
+    const waiting = from.ids.filter((id) => !songs.get(id).analysis).length;
+    message(waiting ? `${waiting} songs are not analysed yet. Tap Smart twice later to include them.` : '');
+  }
+  return setOrder(from, mode, mode === 'smart'
+    ? (ids, first) => smartOrder(ids, first, (id) => songs.get(id), follows)
+    : shuffled);
 }
 
 // --- Drag to reorder the queue -------------------------------------------------------
@@ -353,8 +378,7 @@ function render() {
   const rows = view === 'library'
     ? library().map((song, i, list) => row(song, () => {
       const ids = list.map((s) => s.id);
-      const wasShuffled = queue.original !== null;
-      queue = setShuffle({ ids, index: i, original: null }, wasShuffled);
+      queue = ordered({ ids, index: i, original: null }, orderMode());
       jump(queue.index);
     }))
     : queue.ids.map((id, i) => {
@@ -373,7 +397,8 @@ function render() {
   $('artist').textContent = song ? song.artist : '';
   $('art').hidden = !coverUrl(song);
   if (coverUrl(song)) $('art').src = coverUrl(song);
-  $('shuffle').setAttribute('aria-pressed', queue.original !== null);
+  $('shuffle').setAttribute('aria-pressed', orderMode() === 'shuffle');
+  $('smart').setAttribute('aria-pressed', orderMode() === 'smart');
   tick();
 }
 
@@ -510,7 +535,9 @@ $('play').onclick = toggle;
 $('next').onclick = skip;
 $('prev').onclick = back;
 $('seek').onchange = () => { seek(+$('seek').value); $('seek').blur(); };
-$('shuffle').onclick = () => changeQueue(setShuffle(queue, queue.original === null));
+for (const mode of ['shuffle', 'smart']) {
+  $(mode).onclick = () => changeQueue(ordered(queue, orderMode() === mode ? null : mode));
+}
 $('even').onchange = () => { engine.relevel(); save(); };
 $('fade').oninput = showFade;
 $('fade').onchange = () => { engine.refade(); save(); };

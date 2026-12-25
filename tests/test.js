@@ -1,6 +1,6 @@
 // Run with: node tests/test.js
 const assert = require('node:assert');
-const { loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, moveInQueue, removeFromQueue } = require('../docs/lib.js');
+const { loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue } = require('../docs/lib.js');
 
 // Trimming
 const song = new Float32Array(1000).fill(0.5);
@@ -40,10 +40,15 @@ assert.deepStrictEqual(readTags(new Uint8Array(0)), {});
 assert.deepStrictEqual(shuffled([1, 2, 3, 4], 3, () => 0)[0], 3);
 assert.deepStrictEqual(shuffled([1, 2], undefined, () => 0.99), [1, 2]);
 const queue = { ids: [1, 2, 3, 4], index: 1, original: null };
-const mixed = setShuffle(queue, true, () => 0);
+const mixed = setOrder(queue, 'shuffle', (ids, first) => shuffled(ids, first, () => 0));
 assert.strictEqual(mixed.ids[mixed.index], 2);
 assert.deepStrictEqual([...mixed.ids].sort(), [1, 2, 3, 4]);
-assert.deepStrictEqual(setShuffle(mixed, false), queue);
+assert.deepStrictEqual(setOrder(mixed, null), queue);
+// Switching from one order to another keeps the first order to return to.
+assert.deepStrictEqual(setOrder(setOrder(mixed, 'smart', (ids) => [...ids].reverse()), null).ids, queue.ids);
+assert.strictEqual(enqueue(mixed, 4, true).mode, 'shuffle');
+assert.strictEqual(moveInQueue(mixed, 1, 2).mode, 'shuffle');
+assert.strictEqual(removeFromQueue(mixed, 4).mode, 'shuffle');
 assert.deepStrictEqual(enqueue(queue, 4, true).ids, [1, 2, 4, 3]);
 assert.deepStrictEqual(enqueue(queue, 1, false), { ids: [2, 3, 4, 1], index: 0, original: null });
 assert.strictEqual(enqueue(queue, 2, true), queue);
@@ -142,5 +147,41 @@ assert.strictEqual(fadeBetween({}, {}, true, 6), 0);
 assert.strictEqual(fadeBetween(track('A', 1), track('A', 2), false, 6), 0);
 assert.strictEqual(fadeBetween({ fade: 0.5 }, {}, true, 6), 0.5);
 assert.strictEqual(fadeBetween({ fade: 0 }, {}, false, 6), 0);
+
+// Smart order
+const { mixInfo, clash, smartOrder } = require('../docs/analysis.js');
+const made = (bpm, tonic, mode, extra) => ({ analysis: { bpm, beats: [], key: { tonic, mode } }, ...extra });
+const values = mixInfo;
+assert.strictEqual(clash(values(made(62, 7, 'minor')), values(made(124, 7, 'minor'))), 0); // half tempo
+assert(clash(values(made(120, 0, 'major')), values(made(120, 7, 'major')))
+  < clash(values(made(120, 0, 'major')), values(made(120, 6, 'major'))));
+
+const library = new Map([
+  [1, made(120, 0, 'major')], [2, made(80, 6, 'major')], [3, made(121, 7, 'major')], [4, made(81, 1, 'major')],
+]);
+const never = () => false;
+assert.deepStrictEqual(smartOrder([1, 2, 3, 4], 1, (id) => library.get(id), never), [1, 3, 2, 4]);
+// Linked songs stay together even if they clash, but the playing song stays first.
+const linked = (a, b) => a === library.get(3) && b === library.get(4);
+const together = smartOrder([1, 2, 3, 4], 1, (id) => library.get(id), linked);
+assert.strictEqual(together.indexOf(4), together.indexOf(3) + 1);
+assert.strictEqual(smartOrder([1, 2, 3, 4], 2, (id) => library.get(id), linked)[0], 2);
+assert.deepStrictEqual(smartOrder([1, 2], 1, (id) => library.get(id), () => true), [1, 2]); // circle
+assert.deepStrictEqual(smartOrder([], undefined, never, never), []);
+assert.strictEqual(smartOrder([1, 5], 5, (id) => library.get(id) || {}, never)[0], 5); // not analysed
+
+// 1000 songs: nothing lost, far better than the original order, and quick.
+let dice = 7;
+const roll = (n) => { dice = (dice * 16807) % 2147483647; return dice % n; };
+const many = Array.from({ length: 1000 }, () => made(70 + roll(100), roll(12), roll(2) ? 'major' : 'minor'));
+const everyId = many.map((_, i) => i);
+const began = Date.now();
+const sorted = smartOrder(everyId, 500, (id) => many[id], never);
+const took = Date.now() - began;
+const total = (ids) => ids.slice(1).reduce((sum, id, i) => sum + clash(values(many[ids[i]]), values(many[id])), 0);
+assert.strictEqual(sorted[0], 500);
+assert.deepStrictEqual([...sorted].sort((a, b) => a - b), everyId);
+assert(total(sorted) < total(everyId) / 5, `${total(sorted)} against ${total(everyId)}`);
+console.log(`smart order of 1000 songs: ${took} ms, clash ${Math.round(total(everyId))} -> ${Math.round(total(sorted))}`);
 
 console.log('all checks passed');

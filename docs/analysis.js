@@ -185,4 +185,76 @@ function beatTimes(song, duration) {
   return times;
 }
 
-if (typeof module !== 'undefined') module.exports = { analyze, camelot, keyName, tempoAndKey, beatTimes };
+// A song's tempo and key in the form `clash` needs, worked out once per song.
+function mixInfo(song) {
+  const { bpm, key } = tempoAndKey(song);
+  const code = key ? camelot(key) : '';
+  return { octave: bpm ? Math.log2(bpm) : null, wheel: key ? parseInt(code, 10) : null, minor: code.endsWith('A') };
+}
+
+// How badly two songs follow each other: 0 is perfect. About 6% of tempo difference
+// costs as much as two steps around the key wheel. Half and double tempo count as equal.
+function clash(a, b) {
+  let cost = 0;
+  if (a.octave !== null && b.octave !== null) {
+    const octaves = a.octave - b.octave;
+    cost += Math.abs(octaves - Math.round(octaves)) * 12;
+  } else cost += 3; // unknown: neither good nor terrible
+  if (a.wheel !== null && b.wheel !== null) {
+    const apart = Math.abs(a.wheel - b.wheel);
+    cost += 0.5 * (Math.min(apart, 12 - apart) + (a.minor === b.minor ? 0 : 1));
+  } else cost += 1.5;
+  return cost;
+}
+
+// Orders songs so that neighbours match, starting with `first`. `follows(a, b)` says
+// that b belongs directly after a; such songs stay together.
+function smartOrder(ids, first, info, follows) {
+  // Join linked songs into chains.
+  const after = new Map(), taken = new Set([first]);
+  for (const a of ids) {
+    const b = ids.find((x) => x !== a && !taken.has(x) && follows(info(a), info(x)));
+    if (b === undefined) continue;
+    let end = b;
+    while (after.has(end)) end = after.get(end);
+    if (end === a) continue; // would go in a circle
+    after.set(a, b);
+    taken.add(b);
+  }
+  const chains = ids.filter((id) => id === first || !taken.has(id)).map((id) => {
+    const chain = [id];
+    while (after.has(id)) chain.push(id = after.get(id));
+    return { ids: chain, head: mixInfo(info(chain[0])), tail: mixInfo(info(id)) };
+  });
+  if (!chains.length) return [];
+
+  // Always continue with the best match...
+  const rest = [...chains];
+  const at = Math.max(0, rest.findIndex((c) => c.ids[0] === first));
+  const order = rest.splice(at, 1);
+  while (rest.length) {
+    const tail = order[order.length - 1].tail;
+    let best = 0, bestCost = Infinity;
+    rest.forEach((c, i) => {
+      const cost = clash(tail, c.head);
+      if (cost < bestCost) { bestCost = cost; best = i; }
+    });
+    order.push(...rest.splice(best, 1));
+  }
+  // ...then move the leftovers from the end to places where they fit better.
+  const join = (a, b) => (a && b ? clash(a.tail, b.head) : 0);
+  for (let pass = 0, moved = true; moved && pass < 5; pass++) {
+    moved = false;
+    for (let i = 1; i < order.length; i++) {
+      const [item] = order.splice(i, 1);
+      const costAt = (k) => join(order[k - 1], item) + join(item, order[k]) - join(order[k - 1], order[k]);
+      let best = i, bestCost = costAt(i) - 1e-6;
+      for (let k = 1; k <= order.length; k++) if (costAt(k) < bestCost) { best = k; bestCost = costAt(k); }
+      order.splice(best, 0, item);
+      if (best !== i) moved = true;
+    }
+  }
+  return order.flatMap((c) => c.ids);
+}
+
+if (typeof module !== 'undefined') module.exports = { mixInfo, clash, smartOrder, analyze, camelot, keyName, tempoAndKey, beatTimes };
