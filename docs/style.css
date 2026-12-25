@@ -127,6 +127,8 @@ dialog button.primary { background: var(--accent); }
 dialog button[value='']:last-child { background: none; }
 #menu button { justify-content: flex-start; background: none; }
 #askInput { width: 100%; margin-bottom: 8px; }
+.warning { padding: 12px; border-radius: 10px; background: #3b2f1f; font-size: 14px; }
+.warning b { color: var(--accent); }
 #beat { margin-left: auto; width: 28px; height: 28px; border-radius: 50%; background: var(--bg); }
 #beat.on { background: var(--accent); }
 

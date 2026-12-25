@@ -30,6 +30,8 @@ const engine = createEngine({
     setPlaying(false);
   },
   failed(id, error) {
+    // Nothing is wrong with the song itself, so it stays in the queue.
+    if (error.name === 'NotAllowedError') return folderLost();
     message(cannotPlay(id, error));
     queue = removeFromQueue(queue, id);
     engine.refresh();
@@ -47,7 +49,6 @@ function message(text) {
 function cannotPlay(id, error) {
   const why = {
     NotFoundError: 'the file is no longer in your folder',
-    NotAllowedError: 'the app may not open your music folder',
     EncodingError: 'the file is broken',
   }[error.name] || error.message;
   return `Cannot play “${songs.get(id).title}”: ${why}.`;
@@ -135,10 +136,7 @@ async function start(offset) {
   if (id === undefined) return;
   setPlaying(true); // first, while the tap still counts as permission to play sound
   const mine = ++starts;
-  if (locked && queue.ids.some((x) => songs.get(x).linked) && !await unlock() && songs.get(id).linked) {
-    if (mine === starts) setPlaying(false);
-    return;
-  }
+  if (locked && queue.ids.some((x) => songs.get(x).linked)) await unlock();
   if (mine !== starts) return;
   // Songs already decoded start at once, so wait a moment before showing the bar.
   const slow = setTimeout(() => { if (mine === starts) showLoading(true); }, 150);
@@ -147,6 +145,12 @@ async function start(offset) {
     failures = 0;
     lockScreenPosition();
   } catch (error) {
+    if (error.name === 'NotAllowedError') { // every song in the folder would fail
+      engine.stop();
+      setPlaying(false);
+      folderLost();
+      return askForFolder();
+    }
     message(cannotPlay(id, error));
     // Skip a broken file, but give up if several in a row fail.
     if (++failures < 3 && queue.index + 1 < queue.ids.length) jump(queue.index + 1);
@@ -842,12 +846,14 @@ $('add').onclick = () => $('addDialog').showModal();
 // Songs from a chosen folder are played from there, without a copy in the app. Chrome may
 // forget the permission when the app closes; then one tap asks for it again.
 let locked = false;
+let lost = false; // Chrome reports access, yet Android refuses to open the files
 
 async function checkFolders() {
   const folders = await db.folders();
   const states = await Promise.all(folders.map((f) => f.handle.queryPermission({ mode: 'read' })));
   locked = states.some((state) => state !== 'granted') && [...songs.values()].some((s) => s.linked);
-  $('unlock').hidden = !locked;
+  $('unlock').hidden = !locked && !lost;
+  $('unlock').textContent = locked ? 'Allow access to your music folder' : 'Choose your music folder again';
 }
 
 // Must be called from a tap. True if every folder may be read.
@@ -860,7 +866,23 @@ async function unlock() {
   else { analyse(); findNewSongs(); }
   return !locked;
 }
-$('unlock').onclick = unlock;
+$('unlock').onclick = () => (locked ? unlock() : addFolder());
+
+function folderLost() {
+  lost = true;
+  return checkFolders();
+}
+
+async function askForFolder() {
+  await checkFolders();
+  const yes = await ask({
+    title: 'Your music folder cannot be opened',
+    text: locked ? 'Allow access to it to go on listening.'
+      : 'Android no longer lets the app read it. This happens with the Downloads folder: move your songs into a folder of their own, then choose that one. Your songs, playlists and crossfades stay.',
+    ok: locked ? 'Allow access' : 'Choose folder',
+  });
+  if (yes) await $('unlock').onclick();
+}
 
 async function* audioIn(directory, path = []) {
   for await (const entry of directory.values()) {
@@ -879,13 +901,24 @@ async function addFolder() {
     return;
   }
   $('addDialog').close();
+  if (/^downloads?$/i.test(handle.name) && !await ask({
+    title: 'This is the Downloads folder',
+    text: 'Android protects it, so the songs may stop playing later. Better: in your file manager, make a new folder such as “My music”, move your songs there and choose that folder.',
+    ok: 'Use it anyway',
+  })) return;
   const folders = await db.folders();
   let folder;
-  for (const known of folders) if (await known.handle.isSameEntry(handle)) folder = known;
+  for (const known of folders) if (await known.handle.isSameEntry(handle).catch(() => false)) folder = known;
   if (folder) folder.handle = handle;
   else folders.push(folder = { id: Date.now(), handle });
   await db.saveFolders(folders);
+  lost = false;
   await importFolder(folder);
+  // Forget folders whose songs have all moved to another one.
+  const used = [];
+  for (const one of await db.folders()) if (one.id === folder.id || (await db.links(one.id)).length) used.push(one);
+  await db.saveFolders(used);
+  await checkFolders();
 }
 
 async function importFolder(folder) {
@@ -896,7 +929,9 @@ async function importFolder(folder) {
       message(`Looking through the folder: ${found.length} songs…`);
     }
   } catch (error) {
-    message(`Could not read the whole folder: ${error.message}`);
+    if (error.name === 'NotAllowedError') await folderLost();
+    message(error.name === 'NotAllowedError' ? 'Android does not let the app read this folder. Choose another one.' : `Could not read the whole folder: ${error.message}`);
+    if (!found.length) return;
   }
   const { done } = await importFiles(found);
   await markSeen(folder.id, done);
@@ -933,7 +968,9 @@ async function findNewSongs() {
       const { done, added } = await importFiles(found);
       await markSeen(folder.id, [...known, ...done]);
       if (added) message(`Found ${added} new ${added === 1 ? 'song' : 'songs'} in your folder.`);
-    } catch { /* the folder cannot be read now; the next look tries again */ }
+    } catch (error) { // the next look tries again
+      if (error.name === 'NotAllowedError') await folderLost();
+    }
   }
 }
 
@@ -1104,8 +1141,8 @@ for (const dialog of document.querySelectorAll('dialog')) {
   dialog.addEventListener('click', (event) => { if (event.target === dialog && event.offsetY < 0) dialog.close(''); });
 }
 $('folderNote').textContent = 'showDirectoryPicker' in window
-  ? 'Recommended: songs play straight from the folder, without a second copy. Keep the files there. Android does not allow the Downloads folder itself, but a folder inside it is fine.'
-  : 'This browser cannot play from a folder, so the app copies the songs. Android does not allow the Downloads folder itself.';
+  ? 'Recommended: songs play straight from the folder, without a second copy. Keep the files there.'
+  : 'This browser cannot play from a folder, so the app copies the songs.';
 $('tabLists').onclick = () => show('lists');
 setInterval(() => { if (playing) tick(); }, 500);
 setInterval(() => { if (playing) save(); }, 5000);

@@ -27,7 +27,9 @@ const db = (() => {
   // Opens a linked file. Stored file handles may lose their permission while the folder
   // keeps it, so then walk down from the folder.
   async function openLink({ folder, path, handle }) {
-    if (await handle.queryPermission({ mode: 'read' }) === 'granted') return handle.getFile();
+    if (await handle.queryPermission({ mode: 'read' }) === 'granted') {
+      try { return await handle.getFile(); } catch { /* try it through the folder */ }
+    }
     const found = (await folders()).find((f) => f.id === folder);
     if (!found) throw new DOMException('folder unknown', 'NotFoundError');
     let place = found.handle;
