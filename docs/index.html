@@ -57,10 +57,22 @@
 <dialog id="menu">
   <form method="dialog">
     <p id="menuTitle"></p>
+    <button value="fade">Crossfade after this song</button>
     <button value="tempo">Tempo and key</button>
     <button value="next">Play next</button>
     <button value="last">Add to end of queue</button>
     <button value="remove">Remove from app</button>
+    <button value="">Cancel</button>
+  </form>
+</dialog>
+
+<dialog id="fadeDialog">
+  <form method="dialog">
+    <p id="songFadeTitle"></p>
+    <label>Crossfade into the next song <small id="songFadeText"></small>
+      <input type="range" id="songFade" min="0" max="12" step="0.1"></label>
+    <button value="save">Save</button>
+    <button value="auto">Automatic</button>
     <button value="">Cancel</button>
   </form>
 </dialog>

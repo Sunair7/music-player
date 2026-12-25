@@ -4,7 +4,7 @@
 // hooks: file(id) -> Blob, info(id) -> song details, nextId() -> id or undefined,
 //        advanced() when the next song has taken over, ended() at the end of the queue,
 //        failed(id, error), even() -> whether to level volume,
-//        fade(fromId, toId) -> wanted crossfade in seconds.
+//        fade(fromId, toId, seamless) -> wanted crossfade in seconds.
 function createEngine(hooks) {
   let ctx, current, next;
   let outgoing; // the song still fading out
@@ -81,8 +81,7 @@ function createEngine(hooks) {
       const album = hooks.info(id).album;
       const seamless = current.song.loudEnd && song.loudStart;
       const level = seamless || (album && album === hooks.info(current.id).album) ? current.level : song.level;
-      const wanted = seamless ? 0 : hooks.fade(current.id, id);
-      const { startAt, fade } = transition(current, ctx.currentTime, wanted, song.length);
+      const { startAt, fade } = transition(current, ctx.currentTime, hooks.fade(current.id, id, seamless), song.length);
       if (fade) current.fader.gain.setValueCurveAtTime(fadeCurve(false), startAt, fade);
       next = schedule(id, song, startAt, 0, level, fade);
       // A silent sound that ends when the next song starts, to tell the screen.

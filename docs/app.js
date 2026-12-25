@@ -13,7 +13,7 @@ const engine = createEngine({
   file: (id) => db.file(id),
   info: (id) => songs.get(id),
   even: () => $('even').checked,
-  fade: (from, to) => (isAlbumPair(songs.get(from), songs.get(to)) ? 0 : +$('fade').value),
+  fade: (from, to, seamless) => fadeBetween(songs.get(from), songs.get(to), seamless, +$('fade').value),
   nextId: () => queue.ids[queue.index + 1],
   advanced() {
     queue.index++;
@@ -207,7 +207,8 @@ function row(song, onTap) {
 // --- Tempo and key -------------------------------------------------------------------
 function detailText(song) {
   const { bpm, key } = tempoAndKey(song);
-  return [song.artist, song.album, bpm ? `${Math.round(bpm)} BPM` : '', key ? camelot(key) : '']
+  return [song.artist, song.album, bpm ? `${Math.round(bpm)} BPM` : '', key ? camelot(key) : '',
+    song.fade === undefined ? '' : `fade ${song.fade} s`]
     .filter(Boolean).join(' · ');
 }
 
@@ -276,6 +277,27 @@ $('tempo').onclose = async () => {
   await db.update(editing);
   render();
 };
+
+// --- Crossfade of one song -----------------------------------------------------------
+function showSongFade() { $('songFadeText').textContent = `${$('songFade').value} s`; }
+$('songFade').oninput = showSongFade;
+
+function editFade(song) {
+  $('songFadeTitle').textContent = song.title;
+  $('songFade').value = song.fade ?? 0.5;
+  showSongFade();
+  $('fadeDialog').returnValue = '';
+  $('fadeDialog').onclose = async () => {
+    const choice = $('fadeDialog').returnValue;
+    if (choice === 'save') song.fade = +$('songFade').value;
+    else if (choice === 'auto') delete song.fade;
+    else return;
+    await db.update(song);
+    engine.refade();
+    render();
+  };
+  $('fadeDialog').showModal();
+}
 
 // --- Drag to reorder the queue -------------------------------------------------------
 let dragging = false;
@@ -368,6 +390,7 @@ function menu(song) {
   $('menu').onclose = async () => {
     const choice = $('menu').returnValue;
     if (choice === 'tempo') editTempo(song);
+    if (choice === 'fade') editFade(song);
     if (choice === 'next' || choice === 'last') changeQueue(enqueue(queue, song.id, choice === 'next'));
     if (choice === 'remove' && confirm(`Remove "${song.title}" from this app? The file on your phone stays.`)) {
       const wasCurrent = song.id === currentId();

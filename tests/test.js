@@ -1,6 +1,6 @@
 // Run with: node tests/test.js
 const assert = require('node:assert');
-const { loudEdges, fadeCurve, transition, isAlbumPair, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, moveInQueue, removeFromQueue } = require('../docs/lib.js');
+const { loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, moveInQueue, removeFromQueue } = require('../docs/lib.js');
 
 // Trimming
 const song = new Float32Array(1000).fill(0.5);
@@ -135,5 +135,12 @@ const loudSong = new Float32Array(4000).fill(0.3);
 assert.deepStrictEqual(loudEdges([loudSong], 1000, 0, 4), { loudStart: true, loudEnd: true });
 const fadedOut = loudSong.map((v, i) => (i > 3000 ? v * Math.max(0, (3700 - i) / 700) : v));
 assert.deepStrictEqual(loudEdges([fadedOut], 1000, 0, 4), { loudStart: true, loudEnd: false });
+
+// Which crossfade applies
+assert.strictEqual(fadeBetween({}, {}, false, 6), 6);
+assert.strictEqual(fadeBetween({}, {}, true, 6), 0);
+assert.strictEqual(fadeBetween(track('A', 1), track('A', 2), false, 6), 0);
+assert.strictEqual(fadeBetween({ fade: 0.5 }, {}, true, 6), 0.5);
+assert.strictEqual(fadeBetween({ fade: 0 }, {}, false, 6), 0);
 
 console.log('all checks passed');

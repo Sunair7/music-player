@@ -80,6 +80,12 @@ function readPicture(frame) {
   return data.length && type.startsWith('image/') ? { type, data } : undefined;
 }
 
+// Crossfade in seconds from song `a` into song `b`. A length the user saved for `a`
+// always wins; otherwise songs that belong together join directly.
+function fadeBetween(a, b, seamless, usual) {
+  return a.fade ?? (seamless || isAlbumPair(a, b) ? 0 : usual);
+}
+
 // Title, artist, album, track number and cover from an ID3v2.3/2.4 tag (the usual MP3 tag).
 // shortcut: no ID3v1/v2.2, M4A or FLAC tags, the file name is shown instead.
 function readTags(bytes) {
@@ -161,5 +167,5 @@ function removeFromQueue(queue, id) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { loudEdges, fadeCurve, transition, isAlbumPair, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, moveInQueue, removeFromQueue };
+  module.exports = { loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, moveInQueue, removeFromQueue };
 }
