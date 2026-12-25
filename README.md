@@ -1,8 +1,8 @@
 # Music player
 
-A personal music player for Android with gapless playback. Your music stays on the phone.
+A personal music player for Android with gapless playback and crossfade. Your music stays on the phone.
 
-Milestone 1 (the player) is built. Crossfade comes in milestone 2.
+Milestones 1 (the player) and 2 (crossfade) are built.
 
 ## Try it over home Wi-Fi
 
@@ -27,17 +27,16 @@ Open that address once in Chrome on the phone, choose **Install app** (or **Add 
 
 To release an update, commit and push to `main`. The app picks it up the next time it opens with internet.
 
-## Phone checklist for milestone 1
+## Phone checklist for milestone 2
 
-1. Add about 20 songs, including one album.
-2. Close Chrome completely and reopen: songs are still there, and Play continues where you stopped.
-3. Play an album: no gap between tracks.
-4. Seek, previous, next, shuffle, search, and the ⋯ menu (play next, add to queue, remove).
-5. Lock screen: song name, play, pause, previous, next and the position bar.
-6. Screen off for 30 minutes across many songs.
-7. A phone call: the music pauses and comes back.
-8. Sleep timer (15 min) stops the music with the screen off.
-9. Even volume: switch it on and off between a quiet and a loud song.
+Set **Crossfade** to 6 s.
+
+1. Let one song run into the next: the two blend, with no dip or click.
+2. Drag the position slider near the end of a song to hear a fade quickly.
+3. During a fade, try pause and resume, next, previous and the position slider.
+4. Play two consecutive tracks of one album: no fade, no gap. This needs album and track number tags in the files.
+5. Set Crossfade to off: every transition is gapless.
+6. Screen off for 30 minutes: fades keep happening.
 
 ## Developer check
 

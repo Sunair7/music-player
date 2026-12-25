@@ -29,6 +29,30 @@ function levelGain(channels, target = 0.12) {
   return Math.min(Math.max(target / rms, 0.4), 2, 1 / peak);
 }
 
+// Equal-power fade, so loudness does not dip in the middle of a crossfade.
+function fadeCurve(fadeIn, points = 128) {
+  const curve = new Float32Array(points);
+  for (let i = 0; i < points; i++) {
+    const x = ((i / (points - 1)) * Math.PI) / 2;
+    curve[i] = fadeIn ? Math.sin(x) : Math.cos(x);
+  }
+  return curve;
+}
+
+// When the next song starts and how long the fade lasts. `current` is the playing
+// song: {startAt, end, fadeIn, length}. A fade takes at most half of either song, never
+// overlaps the current song's own fade-in, and shrinks if there is little time left.
+function transition(current, now, wanted, nextLength) {
+  const fade = Math.max(0, Math.min(wanted, current.length / 2, nextLength / 2));
+  const startAt = Math.max(current.end - fade, now, current.startAt + current.fadeIn);
+  return { startAt, fade: Math.max(0, Math.min(fade, current.end - startAt)) };
+}
+
+// Consecutive tracks of one album are meant to flow together, so they are not faded.
+function isAlbumPair(a, b) {
+  return Boolean(a.album) && a.album === b.album && a.track > 0 && b.track === a.track + 1;
+}
+
 // Title, artist, album and track number from an ID3v2.3/2.4 tag (the usual MP3 tag).
 // shortcut: no ID3v1/v2.2, M4A or FLAC tags, the file name is shown instead.
 function readTags(bytes) {
@@ -99,5 +123,5 @@ function removeFromQueue(queue, id) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, removeFromQueue };
+  module.exports = { fadeCurve, transition, isAlbumPair, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, removeFromQueue };
 }

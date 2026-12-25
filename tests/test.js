@@ -1,6 +1,6 @@
 // Run with: node tests/test.js
 const assert = require('node:assert');
-const { trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, removeFromQueue } = require('../docs/lib.js');
+const { fadeCurve, transition, isAlbumPair, trimBounds, levelGain, readTags, shuffled, setShuffle, enqueue, removeFromQueue } = require('../docs/lib.js');
 
 // Trimming
 const song = new Float32Array(1000).fill(0.5);
@@ -49,5 +49,25 @@ assert.deepStrictEqual(enqueue(queue, 1, false), { ids: [2, 3, 4, 1], index: 0, 
 assert.strictEqual(enqueue(queue, 2, true), queue);
 assert.deepStrictEqual(removeFromQueue(queue, 1), { ids: [2, 3, 4], index: 0, original: null });
 assert.deepStrictEqual(removeFromQueue({ ids: [1], index: 0, original: null }, 1), { ids: [], index: 0, original: null });
+
+// Crossfade timing
+const playingSong = { startAt: 100, end: 300, fadeIn: 6, length: 200 };
+assert.deepStrictEqual(transition(playingSong, 110, 6, 200), { startAt: 294, fade: 6 });
+assert.deepStrictEqual(transition(playingSong, 110, 0, 200), { startAt: 300, fade: 0 });
+assert.deepStrictEqual(transition(playingSong, 297, 6, 200), { startAt: 297, fade: 3 }); // little time left
+assert.deepStrictEqual(transition(playingSong, 305, 6, 200), { startAt: 305, fade: 0 }); // too late
+assert.strictEqual(transition(playingSong, 110, 12, 10).fade, 5); // short next song
+// After a seek, the fade keeps its length.
+assert.deepStrictEqual(transition({ startAt: 500, end: 508, fadeIn: 0, length: 200 }, 500, 6, 200), { startAt: 502, fade: 6 });
+assert.strictEqual(transition({ startAt: 0, end: 10, fadeIn: 5, length: 10 }, 0, 12, 100).startAt, 5);
+const up = fadeCurve(true), down = fadeCurve(false);
+up.forEach((v, i) => assert(Math.abs(v * v + down[i] * down[i] - 1) < 1e-6));
+
+const track = (album, n) => ({ album, track: n });
+assert(isAlbumPair(track('A', 1), track('A', 2)));
+assert(!isAlbumPair(track('A', 2), track('A', 1)));
+assert(!isAlbumPair(track('A', 1), track('B', 2)));
+assert(!isAlbumPair(track('', 1), track('', 2)));
+assert(!isAlbumPair(track('A', 0), track('A', 1)));
 
 console.log('all checks passed');

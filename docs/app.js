@@ -13,6 +13,7 @@ const engine = createEngine({
   file: (id) => db.file(id),
   info: (id) => songs.get(id),
   even: () => $('even').checked,
+  fade: (from, to) => (isAlbumPair(songs.get(from), songs.get(to)) ? 0 : +$('fade').value),
   nextId: () => queue.ids[queue.index + 1],
   advanced() {
     queue.index++;
@@ -35,6 +36,7 @@ const engine = createEngine({
 const message = (text) => { $('message').textContent = text; };
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const currentId = () => queue.ids[queue.index];
+function showFade() { $('fadeText').textContent = +$('fade').value ? `${$('fade').value} s` : 'off'; }
 const position = () => (engine.id() === undefined ? resumeAt : engine.position());
 
 // --- Keeping the page alive ----------------------------------------------------------
@@ -146,7 +148,7 @@ function songChanged() {
 
 // --- Saving (resume where you left off) ----------------------------------------------
 function save() {
-  db.save({ queue, position: position(), length: engine.duration() || resumeLength, even: $('even').checked })
+  db.save({ queue, position: position(), length: engine.duration() || resumeLength, even: $('even').checked, fade: +$('fade').value })
     .catch((error) => message(`Could not save: ${error.message}`));
 }
 
@@ -299,6 +301,8 @@ $('prev').onclick = back;
 $('seek').onchange = () => { seek(+$('seek').value); $('seek').blur(); };
 $('shuffle').onclick = () => changeQueue(setShuffle(queue, queue.original === null));
 $('even').onchange = () => { engine.relevel(); save(); };
+$('fade').oninput = showFade;
+$('fade').onchange = () => { engine.refade(); save(); };
 $('search').oninput = render;
 $('tabLibrary').onclick = () => { view = 'library'; render(); };
 $('tabQueue').onclick = () => { view = 'queue'; render(); };
@@ -312,6 +316,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && son
     const saved = await db.load();
     if (saved) {
       $('even').checked = saved.even;
+      $('fade').value = saved.fade ?? 6;
+      showFade();
       queue = saved.queue;
       for (const id of queue.ids.filter((x) => !songs.has(x))) queue = removeFromQueue(queue, id);
       resumeAt = saved.position;
