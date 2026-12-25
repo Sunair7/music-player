@@ -6,7 +6,7 @@ let queue = { ids: [], index: 0, original: null };
 let playing = false;
 let resumeAt = 0; // position to start from when nothing is loaded yet
 let resumeLength = 0; // that song's length, so the slider looks right before loading
-let view = 'library'; // or queue, lists, list (one playlist), pick (choosing its songs)
+let view = 'library'; // or queue, lists, list (one playlist), pick (choosing its songs), select (songs to remove)
 let sleeper = null;
 let failures = 0;
 let starts = 0; // only the newest request controls the loading bar
@@ -635,27 +635,81 @@ const screens = {
   },
   pick: () => {
     const list = playlist(opened);
-    return library().map((song) => {
-      const mark = () => {
-        const picked = list.ids.includes(song.id);
-        item.classList.toggle('picked', picked);
-        item.querySelector('.song').setAttribute('aria-pressed', picked);
-        showSummary();
-      };
-      const item = row(song, () => {
-        changeList(list, list.ids.includes(song.id) ? list.ids.filter((x) => x !== song.id) : [...list.ids, song.id]);
-        mark();
-      });
-      item.lastChild.remove(); // no menu while choosing
-      const tick = document.createElement('span');
-      tick.className = 'tick';
-      tick.append(icon('check'));
-      tick.firstChild.setAttribute('class', 'icon');
-      item.firstChild.append(tick);
-      mark();
-      return item;
-    });
+    return library().map((song) => tickRow(song, () => list.ids.includes(song.id), () => {
+      changeList(list, list.ids.includes(song.id) ? list.ids.filter((x) => x !== song.id) : [...list.ids, song.id]);
+    }));
   },
+  select: () => selectable().map((song) => {
+    const item = tickRow(song, () => chosen.has(song.id), () => chosen.delete(song.id) || chosen.add(song.id));
+    item.querySelector('small').textContent = [sizeText(song.size), places.get(song.id) || song.artist].filter(Boolean).join(' · ');
+    return item;
+  }),
+};
+
+// A song that is chosen by tapping it.
+function tickRow(song, isOn, toggle) {
+  const mark = () => {
+    item.classList.toggle('picked', isOn());
+    item.querySelector('.song').setAttribute('aria-pressed', isOn());
+    showSummary();
+  };
+  const item = row(song, () => { toggle(); mark(); });
+  item.lastChild.remove(); // no menu while choosing
+  const tick = document.createElement('span');
+  tick.className = 'tick';
+  tick.append(icon('check'));
+  tick.firstChild.setAttribute('class', 'icon');
+  item.firstChild.append(tick);
+  mark();
+  return item;
+}
+
+// --- Removing many songs ---------------------------------------------------------------
+const SMALL = 1e6; // bytes; sound effects are smaller, songs are not (1 MB is about a minute of MP3)
+const chosen = new Set();
+let places = new Map(); // song id -> folder
+const sizeText = (bytes) => (bytes < SMALL ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
+
+// Smallest first, so sound effects come before songs. The search also finds folder names.
+function selectable() {
+  const words = $('search').value.toLowerCase();
+  return [...songs.values()]
+    .filter((s) => `${s.title} ${s.artist} ${s.album} ${s.name} ${places.get(s.id) || ''}`.toLowerCase().includes(words))
+    .sort((a, b) => a.size - b.size);
+}
+
+$('select').onclick = async () => {
+  chosen.clear();
+  places = await db.places();
+  show('select', true);
+};
+
+// Chooses all of these, or none of them if all were chosen already.
+function chooseAll(some) {
+  const all = some.every((s) => chosen.has(s.id));
+  for (const { id } of some) { if (all) chosen.delete(id); else chosen.add(id); }
+  render();
+}
+$('chooseSmall').onclick = () => {
+  const small = selectable().filter((s) => s.size < SMALL);
+  if (small.length) chooseAll(small);
+  else message('No files under 1 MB here.');
+};
+$('chooseShown').onclick = () => chooseAll(selectable());
+
+$('removeChosen').onclick = async () => {
+  const ids = [...chosen].filter((id) => songs.has(id));
+  if (!await ask({
+    title: `Remove ${songCount(ids.length)}?`,
+    text: 'They leave the library, queue and playlists. The files on your phone stay.',
+    ok: `Remove ${ids.length}`,
+    danger: true,
+  })) return;
+  await removeSongs(ids);
+  chosen.clear();
+  $('search').value = '';
+  if (view === 'select') history.back();
+  message(`Removed ${songCount(ids.length)}.`);
 };
 
 // What an empty screen says, and what its button does: [text, button, action].
@@ -668,18 +722,21 @@ const hints = {
   lists: () => (playlists.length ? null : ['A playlist keeps songs in your order and remembers the crossfade between each two.', 'New playlist', () => $('newList').click()]),
   list: () => (playlist(opened).ids.length ? null : ['This playlist is empty.', 'Add songs', () => $('pickSongs').click()]),
   pick: () => (songs.size ? null : ['There are no songs in the app yet.', 'Back', () => history.back()]),
+  select: () => (selectable().length ? null : ['Nothing matches your search.', 'Clear search', () => { $('search').value = ''; render(); }]),
 };
 
 function showSummary() {
   const list = playlist(opened);
-  $('heading').textContent = { library: 'Library', queue: 'Queue', lists: 'Playlists', list: list && list.name, pick: 'Add songs' }[view];
+  $('heading').textContent = { library: 'Library', queue: 'Queue', lists: 'Playlists', list: list && list.name, pick: 'Add songs', select: 'Select songs' }[view];
   $('summary').textContent = {
     library: () => songCount(songs.size),
     queue: () => (queue.ids.length ? `Song ${queue.index + 1} of ${queue.ids.length}` : ''),
     lists: () => '',
     list: () => songCount(list.ids.length),
     pick: () => `${songCount(list.ids.length)} chosen, in the order you tap`,
+    select: () => `${chosen.size} of ${songs.size} chosen`,
   }[view]();
+  $('removeChosen').disabled = !chosen.size;
 }
 
 function render() {
@@ -688,10 +745,12 @@ function render() {
   // Rebuilding the list in the middle of a drag would drop the row being held.
   if (!dragging) $('list').replaceChildren(...rows);
   showSummary();
-  const deep = view === 'list' || view === 'pick';
+  const deep = view === 'list' || view === 'pick' || view === 'select';
   $('goBack').hidden = !deep;
-  $('search').hidden = (view !== 'library' && view !== 'pick') || !songs.size;
-  $('add').hidden = view !== 'library' || !songs.size;
+  $('search').hidden = !['library', 'pick', 'select'].includes(view) || !songs.size;
+  $('search').placeholder = view === 'select' ? 'Search songs or folder names' : 'Search songs, artists, albums';
+  $('add').hidden = $('select').hidden = view !== 'library' || !songs.size;
+  $('removeChosen').hidden = $('selectTools').hidden = view !== 'select';
   $('newList').hidden = view !== 'lists' || !playlists.length;
   $('saveQueue').hidden = view !== 'queue' || !queue.ids.length;
   $('pickDone').hidden = view !== 'pick';
@@ -700,7 +759,7 @@ function render() {
   const hint = hints[view]();
   $('hint').hidden = !hint;
   if (hint) [$('hintText').textContent, $('hintButton').textContent, $('hintButton').onclick] = hint;
-  for (const [tab, views] of [['tabLibrary', ['library']], ['tabQueue', ['queue']], ['tabLists', ['lists', 'list', 'pick']]]) {
+  for (const [tab, views] of [['tabLibrary', ['library', 'select']], ['tabQueue', ['queue']], ['tabLists', ['lists', 'list', 'pick']]]) {
     if (views.includes(view)) $(tab).setAttribute('aria-current', 'page');
     else $(tab).removeAttribute('aria-current');
   }
@@ -730,15 +789,21 @@ function changeQueue(changed) {
   save();
 }
 
-async function removeSong(song) {
-  if (song.id === currentId()) { pause(); engine.stop(); resumeAt = 0; }
-  queue = removeFromQueue(queue, song.id);
-  playlists = playlists.map((one) => removeFromList(one, song.id));
+const removeSong = (song) => removeSongs([song.id]);
+
+async function removeSongs(ids) {
+  if (ids.includes(currentId())) { pause(); engine.stop(); resumeAt = 0; }
+  for (const id of ids) {
+    queue = removeFromQueue(queue, id);
+    playlists = playlists.map((one) => removeFromList(one, id));
+    songs.delete(id); // first, so the analysis cannot save it again
+  }
   saveLists();
-  songs.delete(song.id); // first, so the analysis cannot save it again
-  await db.remove(song.id);
-  URL.revokeObjectURL(covers.get(song.id));
-  covers.delete(song.id);
+  await db.remove(ids);
+  for (const id of ids) {
+    URL.revokeObjectURL(covers.get(id));
+    covers.delete(id);
+  }
   engine.refresh();
   songChanged();
 }

@@ -52,6 +52,15 @@ const db = (() => {
       const all = await run(['files'], 'readonly', (tx) => tx.objectStore('files').getAll());
       return all.filter((x) => x.path && x.folder === folder).map((x) => x.path.join('/'));
     },
+    // Song id -> the folders its file lies in, as text. Empty for the app's own copies.
+    async places() {
+      let keys;
+      const all = await run(['files'], 'readonly', (tx) => {
+        keys = tx.objectStore('files').getAllKeys();
+        return tx.objectStore('files').getAll();
+      });
+      return new Map(keys.result.map((id, i) => [id, all[i].path ? all[i].path.slice(0, -1).join('/') : '']));
+    },
     // Replaces the app's copy (or an older link) by a link, together with the details.
     link: (song, link) => run(['songs', 'files'], 'readwrite', (tx) => {
       tx.objectStore('songs').put(song);
@@ -64,9 +73,11 @@ const db = (() => {
       return request;
     }),
     update: (song) => run(['songs'], 'readwrite', (tx) => tx.objectStore('songs').put(song)),
-    remove: (id) => run(['songs', 'files'], 'readwrite', (tx) => {
-      tx.objectStore('songs').delete(id);
-      tx.objectStore('files').delete(id);
+    remove: (ids) => run(['songs', 'files'], 'readwrite', (tx) => {
+      for (const id of ids) {
+        tx.objectStore('songs').delete(id);
+        tx.objectStore('files').delete(id);
+      }
     }),
     load: () => run(['state'], 'readonly', (tx) => tx.objectStore('state').get('player')),
     save: (value) => run(['state'], 'readwrite', (tx) => tx.objectStore('state').put(value, 'player')),

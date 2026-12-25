@@ -45,7 +45,7 @@ header button { padding: 8px 12px; flex: none; }
 h1, #summary { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #goBack { margin-left: -12px; }
 #search { width: 100%; }
-#listTools button { flex: 1 1 auto; padding: 8px; }
+#listTools button, #selectTools button { flex: 1 1 auto; padding: 8px; }
 main { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
 #unlock { width: 100%; margin: 4px 0 12px; }
 #broken, #analysing { padding: 4px 0 8px; font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }

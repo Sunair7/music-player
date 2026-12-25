@@ -36,12 +36,18 @@
         <h1 id="heading">Library</h1>
         <small id="summary" role="status"></small>
       </div>
+      <button id="select" class="quiet">Select</button>
       <button id="add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Add songs</button>
       <button id="newList"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> New playlist</button>
       <button id="saveQueue">Save as playlist</button>
       <button id="pickDone" class="primary">Done</button>
+      <button id="removeChosen" class="primary" hidden>Remove</button>
     </div>
     <input type="search" id="search" placeholder="Search songs, artists, albums" aria-label="Search">
+    <div id="selectTools" class="row" hidden>
+      <button id="chooseSmall">Under 1 MB</button>
+      <button id="chooseShown">All shown</button>
+    </div>
     <div id="listTools" class="row" hidden>
       <button id="playList" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg> Play</button>
       <button id="pickSongs">Add songs</button>
