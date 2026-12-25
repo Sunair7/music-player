@@ -14,6 +14,7 @@ const engine = createEngine({
   info: (id) => songs.get(id),
   even: () => $('even').checked,
   fade: (from, to, seamless) => fadeBetween(songs.get(from), songs.get(to), seamless, +$('fade').value),
+  beats: (id, duration) => ($('match').checked ? beatTimes(songs.get(id), duration) : []),
   nextId: () => queue.ids[queue.index + 1],
   advanced() {
     queue.index++;
@@ -153,7 +154,7 @@ function songChanged() {
 
 // --- Saving (resume where you left off) ----------------------------------------------
 function save() {
-  db.save({ queue, position: position(), length: engine.duration() || resumeLength, even: $('even').checked, fade: +$('fade').value })
+  db.save({ queue, position: position(), length: engine.duration() || resumeLength, even: $('even').checked, match: $('match').checked, fade: +$('fade').value })
     .catch((error) => message(`Could not save: ${error.message}`));
 }
 
@@ -275,6 +276,7 @@ $('tempo').onclose = async () => {
   }
   editing.manual = manual;
   await db.update(editing);
+  engine.refade();
   render();
 };
 
@@ -539,6 +541,7 @@ for (const mode of ['shuffle', 'smart']) {
   $(mode).onclick = () => changeQueue(ordered(queue, orderMode() === mode ? null : mode));
 }
 $('even').onchange = () => { engine.relevel(); save(); };
+$('match').onchange = () => { engine.refade(); save(); };
 $('fade').oninput = showFade;
 $('fade').onchange = () => { engine.refade(); save(); };
 $('search').oninput = render;
@@ -554,6 +557,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && son
     const saved = await db.load();
     if (saved) {
       $('even').checked = saved.even;
+      $('match').checked = saved.match ?? true;
       $('fade').value = saved.fade ?? 6;
       showFade();
       queue = saved.queue;

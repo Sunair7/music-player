@@ -41,7 +41,7 @@
     <button id="smart" aria-pressed="false">Smart</button>
   </div>
   <label class="row">Crossfade <input type="range" id="fade" min="0" max="12" step="0.1" value="6"> <small id="fadeText">6 s</small></label>
-  <div class="row between">
+  <div class="row between settings">
     <label>Sleep
       <select id="sleep">
         <option value="0">off</option>
@@ -51,6 +51,7 @@
         <option value="120">2 hours</option>
       </select>
     </label>
+    <label><input type="checkbox" id="match" checked> Match beats</label>
     <label><input type="checkbox" id="even" checked> Even volume</label>
   </div>
 </footer>
@@ -99,6 +100,7 @@
 <script src="lib.js"></script>
 <script src="analysis.js"></script>
 <script src="db.js"></script>
+<script src="mix.js"></script>
 <script src="engine.js"></script>
 <script src="analyzer.js"></script>
 <script src="app.js"></script>

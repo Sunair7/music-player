@@ -28,11 +28,14 @@ footer { background: var(--panel); padding: 10px 14px calc(10px + env(safe-area-
 footer button, footer select { background: var(--bg); }
 footer button[aria-pressed=true] { background: var(--accent); }
 input[type=range] { width: 100%; accent-color: var(--accent); }
+.settings { font-size: 14px; }
+.settings select { padding: 8px 4px; }
+.settings input { margin: 0; vertical-align: middle; }
 #fade { flex: 1; }
 #fadeText { min-width: 5ch; }
 progress { display: block; width: 100%; height: 6px; accent-color: var(--accent); }
 .row { display: flex; align-items: center; gap: 8px; }
-.between { justify-content: space-between; }
+.between { justify-content: space-between; flex-wrap: wrap; }
 .transport { justify-content: center; margin: 6px 0; }
 #shuffle, #smart { padding: 8px; min-width: 66px; }
 #play, #prev, #next { min-width: 52px; padding: 8px; font-size: 20px; }
