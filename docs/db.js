@@ -1,5 +1,6 @@
-// Storage on the phone (IndexedDB). `songs` holds details, `files` holds the audio,
-// `state` remembers the queue, position and settings.
+// Storage on the phone (IndexedDB). `songs` holds details, `files` holds the audio or a
+// link to a file in a folder the user chose: {folder, path, handle}. `state` also
+// remembers the queue, position, settings, playlists and folders.
 const db = (() => {
   let opened;
   const open = () => opened ||= new Promise((resolve, reject) => {
@@ -23,9 +24,32 @@ const db = (() => {
     });
   }
 
+  // Opens a linked file. Stored file handles may lose their permission while the folder
+  // keeps it, so then walk down from the folder.
+  async function openLink({ folder, path, handle }) {
+    if (await handle.queryPermission({ mode: 'read' }) === 'granted') return handle.getFile();
+    const found = (await folders()).find((f) => f.id === folder);
+    if (!found) throw new DOMException('folder unknown', 'NotFoundError');
+    let place = found.handle;
+    for (const name of path.slice(0, -1)) place = await place.getDirectoryHandle(name);
+    return (await place.getFileHandle(path[path.length - 1])).getFile();
+  }
+
+  const folders = async () => await run(['state'], 'readonly', (tx) => tx.objectStore('state').get('folders')) || [];
+
   return {
+    folders,
+    saveFolders: (value) => run(['state'], 'readwrite', (tx) => tx.objectStore('state').put(value, 'folders')),
     songs: () => run(['songs'], 'readonly', (tx) => tx.objectStore('songs').getAll()),
-    file: (id) => run(['files'], 'readonly', (tx) => tx.objectStore('files').get(id)),
+    async file(id) {
+      const stored = await run(['files'], 'readonly', (tx) => tx.objectStore('files').get(id));
+      return stored instanceof Blob ? stored : openLink(stored);
+    },
+    // Replaces the app's copy (or an older link) by a link, together with the details.
+    link: (song, link) => run(['songs', 'files'], 'readwrite', (tx) => {
+      tx.objectStore('songs').put(song);
+      tx.objectStore('files').put(link, song.id);
+    }),
     // Details and audio are saved together, so neither exists without the other.
     add: (song, file) => run(['songs', 'files'], 'readwrite', (tx) => {
       const request = tx.objectStore('songs').add(song);

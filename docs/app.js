@@ -30,18 +30,62 @@ const engine = createEngine({
     setPlaying(false);
   },
   failed(id, error) {
-    message(`Cannot play "${songs.get(id).title}": ${error.message}`);
+    message(cannotPlay(id, error));
     queue = removeFromQueue(queue, id);
     engine.refresh();
     render();
   },
 });
 
-const message = (text) => { $('message').textContent = text; };
+// A short note over the bottom of the screen that goes away by itself.
+let messageTimer;
+function message(text) {
+  $('message').textContent = text;
+  clearTimeout(messageTimer);
+  if (text) messageTimer = setTimeout(() => { $('message').textContent = ''; }, 6000);
+}
+function cannotPlay(id, error) {
+  const why = {
+    NotFoundError: 'the file is no longer in your folder',
+    NotAllowedError: 'the app may not open your music folder',
+    EncodingError: 'the file is broken',
+  }[error.name] || error.message;
+  return `Cannot play “${songs.get(id).title}”: ${why}.`;
+}
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const playlist = (id) => playlists.find((list) => list.id === id);
 const currentId = () => queue.ids[queue.index];
-function showFade() { $('fadeText').textContent = +$('fade').value ? `${$('fade').value} s` : 'off'; }
+function showFade() { $('fadeText').textContent = +$('fade').value ? `${$('fade').value} s` : 'Off'; }
+
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(document.createElementNS('http://www.w3.org/2000/svg', 'use'));
+  svg.firstChild.setAttribute('href', `#i-${name}`);
+  return svg;
+}
+
+// Asks in a sheet. Resolves to the text typed (or true without a text field), or null.
+function ask({ title, text = '', value, ok, danger }) {
+  $('askTitle').textContent = title;
+  $('askText').textContent = text;
+  $('askText').hidden = !text;
+  $('askInput').hidden = value === undefined;
+  $('askInput').value = value || '';
+  $('askOk').textContent = ok;
+  $('askOk').className = danger ? 'danger' : 'primary';
+  $('askDialog').returnValue = '';
+  $('askDialog').showModal();
+  if (value !== undefined) $('askInput').select();
+  return new Promise((resolve) => {
+    $('askDialog').onclose = () => {
+      const typed = $('askInput').value.trim();
+      if ($('askDialog').returnValue !== 'ok') resolve(null);
+      else resolve(value === undefined ? true : typed || null);
+    };
+  });
+}
 const position = () => (engine.id() === undefined ? resumeAt : engine.position());
 
 // --- Keeping the page alive ----------------------------------------------------------
@@ -72,11 +116,18 @@ function setPlaying(value) {
   const ctx = engine.context();
   if (value) { ctx.resume(); helper.play().catch(() => {}); }
   else { ctx.suspend(); helper.pause(); }
-  $('play').textContent = value ? '⏸' : '▶';
-  $('play').setAttribute('aria-label', value ? 'Pause' : 'Play');
+  for (const button of [$('play'), $('miniPlay')]) {
+    button.querySelector('use').setAttribute('href', value ? '#i-pause' : '#i-play');
+    button.setAttribute('aria-label', value ? 'Pause' : 'Play');
+  }
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = value ? 'playing' : 'paused';
   lockScreenPosition();
   save();
+}
+
+function showLoading(on) {
+  $('loading').hidden = !on;
+  for (const bar of document.querySelectorAll('.loadingBar')) bar.hidden = !on;
 }
 
 async function start(offset) {
@@ -84,20 +135,25 @@ async function start(offset) {
   if (id === undefined) return;
   setPlaying(true); // first, while the tap still counts as permission to play sound
   const mine = ++starts;
+  if (locked && queue.ids.some((x) => songs.get(x).linked) && !await unlock() && songs.get(id).linked) {
+    if (mine === starts) setPlaying(false);
+    return;
+  }
+  if (mine !== starts) return;
   // Songs already decoded start at once, so wait a moment before showing the bar.
-  const slow = setTimeout(() => { if (mine === starts) $('loading').hidden = false; }, 150);
+  const slow = setTimeout(() => { if (mine === starts) showLoading(true); }, 150);
   try {
     await engine.play(id, offset);
     failures = 0;
     lockScreenPosition();
   } catch (error) {
-    message(`Cannot play "${songs.get(id).title}": ${error.message}`);
+    message(cannotPlay(id, error));
     // Skip a broken file, but give up if several in a row fail.
     if (++failures < 3 && queue.index + 1 < queue.ids.length) jump(queue.index + 1);
     else { engine.stop(); setPlaying(false); }
   } finally {
     clearTimeout(slow);
-    if (mine === starts) $('loading').hidden = true;
+    if (mine === starts) showLoading(false);
   }
 }
 
@@ -169,6 +225,7 @@ function tick() {
   $('seek').max = duration || 1;
   $('seek').disabled = !engine.duration();
   if (document.activeElement !== $('seek')) $('seek').value = at;
+  $('miniProgress').style.transform = `scaleX(${duration ? Math.min(1, at / duration) : 0})`;
   $('time').textContent = clock(at);
   $('duration').textContent = duration ? clock(duration) : '';
 }
@@ -183,10 +240,23 @@ function library() {
 
 function cover(song) {
   const url = coverUrl(song);
-  const box = document.createElement(url ? 'img' : 'span'); // a plain square without art
+  const box = document.createElement(url ? 'img' : 'span');
   box.className = 'cover';
-  if (url) Object.assign(box, { alt: '', loading: 'lazy', src: url });
+  if (url) return Object.assign(box, { alt: '', loading: 'lazy', src: url });
+  // No picture: the first letter, on a colour that belongs to the artist.
+  box.setAttribute('aria-hidden', 'true');
+  box.textContent = ([...song.title][0] || '').toUpperCase();
+  const hue = [...(song.artist || song.title)].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) % 360, 7);
+  box.style.setProperty('--hue', hue);
   return box;
+}
+
+// Rebuilt only when the song or its picture changes, so it does not flicker.
+function showCover(place, song) {
+  const key = `${song.id} ${coverUrl(song)}`;
+  if (place.dataset.key === key) return;
+  place.dataset.key = key;
+  place.replaceChildren(cover(song));
 }
 
 function row(song, onTap) {
@@ -195,25 +265,28 @@ function row(song, onTap) {
   const main = document.createElement('button');
   main.className = 'song';
   const title = document.createElement('span');
+  title.className = 'title';
   title.textContent = song.title;
+  const lines = document.createElement('span');
+  lines.className = 'lines';
   const detail = document.createElement('small');
   detail.textContent = detailText(song);
   item.dataset.id = song.id;
-  main.append(title, detail);
+  lines.append(title, detail);
+  main.append(cover(song), lines);
   main.onclick = onTap;
   const more = document.createElement('button');
-  more.textContent = '⋯';
+  more.className = 'more';
+  more.append(icon('more'));
   more.setAttribute('aria-label', `More for ${song.title}`);
   more.onclick = () => menu(song);
-  item.append(cover(song), main, more);
+  item.append(main, more);
   return item;
 }
 
 // --- Tempo and key -------------------------------------------------------------------
 function detailText(song) {
-  const { bpm, key } = tempoAndKey(song);
-  return [song.artist, song.album, bpm ? `${Math.round(bpm)} BPM` : '', key ? camelot(key) : '',
-    song.fade === undefined ? '' : `fade ${song.fade} s`]
+  return [song.artist, song.album, song.fade === undefined ? '' : `crossfade ${song.fade} s`]
     .filter(Boolean).join(' · ');
 }
 
@@ -225,6 +298,7 @@ const analyse = createAnalyzer({
     const detail = $('list').querySelector(`li[data-id="${song.id}"] small`);
     if (detail) detail.textContent = detailText(song);
   },
+  available: (song) => !song.linked || !locked,
   async broken(song) {
     await removeSong(song);
     reportBroken([song.title]);
@@ -367,7 +441,7 @@ let dragging = false;
 function handle(item, from, count, moveTo) {
   const button = document.createElement('button');
   button.className = 'handle';
-  button.textContent = '≡';
+  button.append(icon('drag'));
   button.setAttribute('aria-label', 'Move: drag, or use the up and down arrow keys');
   const move = (to) => {
     if (to >= 0 && to < count && to !== from) moveTo(to);
@@ -416,12 +490,39 @@ function saveLists() {
   db.saveLists(playlists).catch((error) => message(`Could not save the playlist: ${error.message}`));
 }
 
-function show(name) {
+// Going deeper adds a step to the browser history, so Android's back gesture returns
+// here instead of closing the app.
+function show(name, deeper = false) {
   view = name;
+  history[deeper ? 'pushState' : 'replaceState']({ view, opened }, '');
   message('');
   render();
   document.querySelector('main').scrollTop = 0;
+  const current = view === 'queue' && $('list').querySelector('.current');
+  if (current) current.scrollIntoView({ block: 'center' });
 }
+
+function showPlayer(visible) {
+  $('player').hidden = !visible;
+  $('app').inert = visible;
+  (visible ? $('closePlayer') : $('openPlayer')).focus({ preventScroll: true });
+}
+$('openPlayer').onclick = () => {
+  history.pushState({ view, opened, player: true }, '');
+  $('player').scrollTop = 0;
+  showPlayer(true);
+};
+$('closePlayer').onclick = $('goBack').onclick = () => history.back();
+
+onpopstate = ({ state }) => {
+  if (!state) return;
+  const player = Boolean(state.player) && currentId() !== undefined;
+  if (player === $('player').hidden) showPlayer(player);
+  if (state.view === view && state.opened === opened) return;
+  view = state.view;
+  opened = state.opened;
+  render();
+};
 
 // The saved order counts, so a playlist never starts shuffled.
 function playFrom(list, index) {
@@ -440,20 +541,18 @@ function changeList(list, ids) {
   if (following) { engine.refresh(); save(); }
 }
 
-function addList(ids, fades) {
-  const name = (prompt('Name of the playlist:') || '').trim();
+async function addList(ids, fades) {
+  const name = await ask({ title: 'New playlist', value: '', ok: 'Create' });
   if (!name) return;
   const list = { id: Date.now(), name, ids, fades };
   playlists.push(list);
   saveLists();
   opened = list.id;
-  show(ids.length ? 'list' : 'pick');
+  show('list', true);
+  if (!ids.length) show('pick', true);
 }
 
-function showPickCount(list) {
-  const count = list.ids.length;
-  $('pickCount').textContent = `${count} ${count === 1 ? 'song' : 'songs'} in “${list.name}”`;
-}
+const songCount = (n) => `${n} ${n === 1 ? 'song' : 'songs'}`;
 
 $('newList').onclick = () => addList([], {});
 $('saveQueue').onclick = () => {
@@ -461,23 +560,23 @@ $('saveQueue').onclick = () => {
   addList([...queue.ids], from ? { ...from.fades } : {});
 };
 $('playList').onclick = () => playFrom(playlist(opened), 0);
-$('pickSongs').onclick = () => show('pick');
-$('pickDone').onclick = () => show('list');
-$('renameList').onclick = () => {
+$('pickSongs').onclick = () => show('pick', true);
+$('pickDone').onclick = () => history.back();
+$('renameList').onclick = async () => {
   const list = playlist(opened);
-  const name = (prompt('New name:', list.name) || '').trim();
+  const name = await ask({ title: 'Rename playlist', value: list.name, ok: 'Rename' });
   if (!name) return;
   list.name = name;
   saveLists();
   render();
 };
-$('deleteList').onclick = () => {
+$('deleteList').onclick = async () => {
   const list = playlist(opened);
-  if (!confirm(`Delete the playlist "${list.name}" and its crossfades? The songs stay in the app.`)) return;
+  if (!await ask({ title: `Delete “${list.name}”?`, text: 'Its order and crossfades are lost. The songs stay in the app.', ok: 'Delete', danger: true })) return;
   playlists = playlists.filter((other) => other !== list);
   saveLists();
   engine.refade();
-  show('lists');
+  history.back();
 };
 
 const screens = {
@@ -495,11 +594,16 @@ const screens = {
     const open = document.createElement('button');
     open.className = 'song';
     const name = document.createElement('span');
+    name.className = 'title';
     name.textContent = list.name;
+    const lines = document.createElement('span');
+    lines.className = 'lines grow';
     const count = document.createElement('small');
-    count.textContent = `${list.ids.length} ${list.ids.length === 1 ? 'song' : 'songs'}`;
-    open.append(name, count);
-    open.onclick = () => { opened = list.id; show('list'); };
+    count.textContent = songCount(list.ids.length);
+    lines.append(name, count);
+    open.append(cover(songs.get(list.ids[0]) || { title: list.name, artist: '' }), lines, icon('open'));
+    open.onclick = () => { opened = list.id; show('list', true); };
+    if (list.id === queue.list) item.className = 'current';
     item.append(open);
     return item;
   }),
@@ -516,8 +620,9 @@ const screens = {
         const fade = listFade(list, id, next.id);
         const pair = document.createElement('button');
         pair.className = fade === undefined ? 'pair' : 'pair set';
-        pair.textContent = `↓ Crossfade: ${fade === undefined ? 'automatic' : fade ? `${fade} s` : 'off'}`;
-        pair.setAttribute('aria-label', `${pair.textContent.slice(2)}, from ${song.title} into ${next.title}`);
+        const text = `Crossfade: ${fade === undefined ? 'automatic' : fade ? `${fade} s` : 'off'}`;
+        pair.append(icon('mix'), text);
+        pair.setAttribute('aria-label', `${text}, from ${song.title} into ${next.title}`);
         pair.onclick = () => editPair(list, song, next);
         item.append(pair);
       }
@@ -531,46 +636,84 @@ const screens = {
         const picked = list.ids.includes(song.id);
         item.classList.toggle('picked', picked);
         item.querySelector('.song').setAttribute('aria-pressed', picked);
-        showPickCount(list);
+        showSummary();
       };
       const item = row(song, () => {
         changeList(list, list.ids.includes(song.id) ? list.ids.filter((x) => x !== song.id) : [...list.ids, song.id]);
         mark();
       });
       item.lastChild.remove(); // no menu while choosing
+      const tick = document.createElement('span');
+      tick.className = 'tick';
+      tick.append(icon('check'));
+      tick.firstChild.setAttribute('class', 'icon');
+      item.firstChild.append(tick);
       mark();
       return item;
     });
   },
 };
 
+// What an empty screen says, and what its button does: [text, button, action].
 const hints = {
-  lists: () => (playlists.length ? '' : 'No playlists yet. A playlist keeps your songs in order, with a crossfade for each pair.'),
-  list: () => (playlist(opened).ids.length ? '' : 'This playlist is empty. Tap “Pick songs”.'),
-  pick: () => 'Tap songs in the order you want them. Tap again to take one out.',
+  library: () => {
+    if (!songs.size) return ['Your songs show up here. They stay on this phone.', 'Add songs', () => $('add').click()];
+    return library().length ? null : ['No song matches your search.', 'Clear search', () => { $('search').value = ''; render(); }];
+  },
+  queue: () => (queue.ids.length ? null : ['Nothing is lined up. Tap a song in your library to start.', 'Go to library', () => show('library')]),
+  lists: () => (playlists.length ? null : ['A playlist keeps songs in your order and remembers the crossfade between each two.', 'New playlist', () => $('newList').click()]),
+  list: () => (playlist(opened).ids.length ? null : ['This playlist is empty.', 'Add songs', () => $('pickSongs').click()]),
+  pick: () => (songs.size ? null : ['There are no songs in the app yet.', 'Back', () => history.back()]),
 };
 
+function showSummary() {
+  const list = playlist(opened);
+  $('heading').textContent = { library: 'Library', queue: 'Queue', lists: 'Playlists', list: list && list.name, pick: 'Add songs' }[view];
+  $('summary').textContent = {
+    library: () => songCount(songs.size),
+    queue: () => (queue.ids.length ? `Song ${queue.index + 1} of ${queue.ids.length}` : ''),
+    lists: () => '',
+    list: () => songCount(list.ids.length),
+    pick: () => `${songCount(list.ids.length)} chosen, in the order you tap`,
+  }[view]();
+}
+
 function render() {
+  if ((view === 'list' || view === 'pick') && !playlist(opened)) view = 'lists'; // deleted
   const rows = screens[view]();
   // Rebuilding the list in the middle of a drag would drop the row being held.
   if (!dragging) $('list').replaceChildren(...rows);
-  $('empty').hidden = songs.size > 0;
-  $('search').hidden = view !== 'library' && view !== 'pick';
-  $('listsTools').hidden = view !== 'lists';
-  $('saveQueue').disabled = !queue.ids.length;
-  $('listTools').hidden = view !== 'list';
-  if (view === 'list') $('listName').textContent = playlist(opened).name;
-  $('pickTools').hidden = view !== 'pick';
-  $('hint').textContent = songs.size && hints[view] ? hints[view]() : '';
-  $('hint').hidden = !$('hint').textContent;
-  $('tabLibrary').setAttribute('aria-pressed', view === 'library');
-  $('tabQueue').setAttribute('aria-pressed', view === 'queue');
-  $('tabLists').setAttribute('aria-pressed', ['lists', 'list', 'pick'].includes(view));
+  showSummary();
+  const deep = view === 'list' || view === 'pick';
+  $('goBack').hidden = !deep;
+  $('search').hidden = (view !== 'library' && view !== 'pick') || !songs.size;
+  $('add').hidden = view !== 'library' || !songs.size;
+  $('newList').hidden = view !== 'lists' || !playlists.length;
+  $('saveQueue').hidden = view !== 'queue' || !queue.ids.length;
+  $('pickDone').hidden = view !== 'pick';
+  $('listTools').hidden = view !== 'list' || !playlist(opened).ids.length;
+  $('broken').hidden = $('analysing').hidden = view !== 'library';
+  const hint = hints[view]();
+  $('hint').hidden = !hint;
+  if (hint) [$('hintText').textContent, $('hintButton').textContent, $('hintButton').onclick] = hint;
+  for (const [tab, views] of [['tabLibrary', ['library']], ['tabQueue', ['queue']], ['tabLists', ['lists', 'list', 'pick']]]) {
+    if (views.includes(view)) $(tab).setAttribute('aria-current', 'page');
+    else $(tab).removeAttribute('aria-current');
+  }
   const song = songs.get(currentId());
-  $('title').textContent = song ? song.title : 'Nothing playing';
-  $('artist').textContent = song ? song.artist : '';
-  $('art').hidden = !coverUrl(song);
-  if (coverUrl(song)) $('art').src = coverUrl(song);
+  $('mini').hidden = !song;
+  if (song) {
+    $('title').textContent = $('miniTitle').textContent = song.title;
+    $('artist').textContent = [song.artist, song.album].filter(Boolean).join(' · ');
+    $('miniArtist').textContent = song.artist;
+    showCover($('art'), song);
+    showCover($('miniArt'), song);
+    const list = playlist(queue.list);
+    $('from').textContent = list ? `Playing “${list.name}”` : `Song ${queue.index + 1} of ${queue.ids.length}`;
+    const next = songs.get(queue.ids[queue.index + 1]);
+    $('mix').disabled = !next;
+    $('mixText').textContent = next ? `Mix into ${next.title} now` : 'No next song to mix into';
+  } else if (!$('player').hidden) history.back();
   $('shuffle').setAttribute('aria-pressed', orderMode() === 'shuffle');
   $('smart').setAttribute('aria-pressed', orderMode() === 'smart');
   tick();
@@ -617,7 +760,7 @@ function menu(song) {
       render();
     }
     if (choice === 'next' || choice === 'last') changeQueue(enqueue(queue, song.id, choice === 'next'));
-    if (choice === 'remove' && confirm(`Remove "${song.title}" from this app? The file on your phone stays.`)) {
+    if (choice === 'remove' && await ask({ title: `Remove “${song.title}”?`, text: 'It leaves the library, queue and playlists. The file on your phone stays.', ok: 'Remove', danger: true })) {
       await removeSong(song);
     }
   };
@@ -654,10 +797,11 @@ async function tagsOf(file) {
 
 async function details(file) {
   const tags = await tagsOf(file);
+  const named = splitName(file.name);
   return {
     cover: await thumbnail(tags.cover),
-    title: tags.title || file.name.replace(/\.[^.]+$/, ''),
-    artist: tags.artist || '',
+    title: tags.title || named.title,
+    artist: tags.artist || (tags.title ? '' : named.artist),
     album: tags.album || '',
     track: tags.track || 0,
     name: file.name,
@@ -694,30 +838,127 @@ function reportBroken(names) {
 
 $('add').onclick = () => $('addDialog').showModal();
 
-async function importFiles(files) {
+// --- Music folders -------------------------------------------------------------------
+// Songs from a chosen folder are played from there, without a copy in the app. Chrome may
+// forget the permission when the app closes; then one tap asks for it again.
+let locked = false;
+
+async function checkFolders() {
+  const folders = await db.folders();
+  const states = await Promise.all(folders.map((f) => f.handle.queryPermission({ mode: 'read' })));
+  locked = states.some((state) => state !== 'granted') && [...songs.values()].some((s) => s.linked);
+  $('unlock').hidden = !locked;
+}
+
+// Must be called from a tap. True if every folder may be read.
+async function unlock() {
+  try {
+    for (const { handle } of await db.folders()) await handle.requestPermission({ mode: 'read' });
+  } catch { /* not from a tap, or the folder is gone: still locked */ }
+  await checkFolders();
+  if (locked) message('Allow access to your music folder to play these songs.');
+  else analyse();
+  return !locked;
+}
+$('unlock').onclick = unlock;
+
+async function* audioIn(directory, path = []) {
+  for await (const entry of directory.values()) {
+    const place = [...path, entry.name];
+    if (entry.kind === 'directory') yield* audioIn(entry, place);
+    else if (AUDIO.test(entry.name)) yield { path: place, handle: entry };
+  }
+}
+
+async function addFolder() {
+  let handle;
+  try {
+    handle = await showDirectoryPicker({ id: 'music', mode: 'read' });
+  } catch (error) {
+    if (error.name !== 'AbortError') message(`Could not open the folder: ${error.message}`);
+    return;
+  }
+  $('addDialog').close();
+  const folders = await db.folders();
+  let folder;
+  for (const known of folders) if (await known.handle.isSameEntry(handle)) folder = known;
+  if (folder) folder.handle = handle;
+  else folders.push(folder = { id: Date.now(), handle });
+  await db.saveFolders(folders);
+  await importFolder(folder);
+}
+
+async function importFolder(folder) {
+  const found = [];
+  try {
+    for await (const { path, handle } of audioIn(folder.handle)) {
+      found.push({ file: await handle.getFile(), link: { folder: folder.id, path, handle } });
+      message(`Looking through the folder: ${found.length} songs…`);
+    }
+  } catch (error) {
+    message(`Could not read the whole folder: ${error.message}`);
+  }
+  await importFiles(found);
+  await checkFolders();
+}
+
+$('chooseFolder').onclick = () => ('showDirectoryPicker' in window ? addFolder() : $('importFolder').click());
+
+// Before the app's copy is dropped: the same size, start, middle and end.
+async function sameContent(a, b) {
+  if (a.size !== b.size) return false;
+  const piece = 65536;
+  for (const at of [0, Math.floor(a.size / 2), Math.max(0, a.size - piece)]) {
+    const [x, y] = await Promise.all([a, b].map(async (f) => new Uint8Array(await f.slice(at, at + piece).arrayBuffer())));
+    if (x.some((value, i) => value !== y[i])) return false;
+  }
+  return true;
+}
+
+// items: {file, link}. Without a link the app keeps its own copy of the file. One import
+// at a time, or both would add the same songs.
+let importing = Promise.resolve();
+function importFiles(items) {
+  importing = importing.then(() => importNow(items)).catch((error) => message(`Import failed: ${error.message}`));
+  return importing;
+}
+
+async function importNow(items) {
   brokenNames = [];
   reportBroken([]);
-  if (!files.length) return message('No songs in that folder.');
+  if (!items.length) return message('No songs in that folder.');
   // Asks Android not to delete the library when space runs low.
   if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
-  const have = new Set([...songs.values()].map((s) => `${s.name}|${s.size}`));
-  let added = 0, skipped = 0, failed = 0;
-  for (const [i, file] of files.entries()) {
-    message(`Importing ${i + 1} of ${files.length}…`);
-    if (have.has(`${file.name}|${file.size}`)) { skipped++; continue; }
+  const have = new Map([...songs.values()].map((s) => [`${s.name}|${s.size}`, s]));
+  let added = 0, skipped = 0, failed = 0, freed = 0;
+  for (const [i, { file, link }] of items.entries()) {
+    message(`Importing ${i + 1} of ${items.length}…`);
     try {
+      const known = have.get(`${file.name}|${file.size}`);
+      if (known) {
+        if (link && known.linked) await db.link(known, link); // it may have moved
+        else if (link && await sameContent(file, await db.file(known.id))) {
+          await db.link({ ...known, linked: true }, link);
+          known.linked = true;
+          freed += file.size;
+        }
+        skipped++;
+        continue;
+      }
       if (!await opens(file)) { reportBroken([file.name]); continue; }
       const song = await details(file);
-      song.id = await db.add(song, file);
+      if (link) song.linked = true;
+      song.id = await db.add(song, link || file);
       songs.set(song.id, song);
-      have.add(`${file.name}|${file.size}`);
+      have.set(`${file.name}|${file.size}`, song);
       added++;
     } catch (error) {
       failed++;
       if (error && error.name === 'QuotaExceededError') { message('Storage is full.'); break; }
     }
   }
-  message(`Added ${added}.` + (skipped ? ` ${skipped} already there.` : '') + (failed ? ` ${failed} failed.` : ''));
+  message(`Added ${added}.` + (skipped ? ` ${skipped} already there.` : '') + (failed ? ` ${failed} failed.` : '')
+    + (freed ? ` Removed duplicate copies: ${Math.max(1, Math.round(freed / 1e6))} MB freed.` : ''));
   render();
   analyse();
 }
@@ -728,13 +969,24 @@ for (const id of ['import', 'importFolder']) {
     const files = [...$(id).files].filter((file) => id === 'import' || AUDIO.test(file.name));
     $('addDialog').close();
     $(id).disabled = true;
-    try { await importFiles(files); } finally { $(id).disabled = false; $(id).value = ''; }
+    try { await importFiles(files.map((file) => ({ file }))); } finally { $(id).disabled = false; $(id).value = ''; }
   };
+}
+
+// Songs without tags imported before file names were split.
+async function nameSongs() {
+  for (const song of songs.values()) {
+    if (song.artist || song.title !== song.name.replace(/\.[^.]+$/, '')) continue;
+    const named = splitName(song.name);
+    if (named.title === song.title) continue;
+    Object.assign(song, named);
+    await db.update(song);
+  }
 }
 
 // Songs imported before covers existed get theirs from the stored file.
 async function addMissingCovers() {
-  const missing = [...songs.values()].filter((s) => s.cover === undefined);
+  const missing = [...songs.values()].filter((s) => s.cover === undefined && (!s.linked || !locked));
   for (const song of missing) {
     try {
       song.cover = await thumbnail((await tagsOf(await db.file(song.id))).cover);
@@ -764,8 +1016,9 @@ $('sleep').onchange = () => {
 };
 
 // --- Wiring --------------------------------------------------------------------------
-$('play').onclick = toggle;
-$('next').onclick = skip;
+$('play').onclick = $('miniPlay').onclick = toggle;
+$('playerMore').onclick = () => menu(songs.get(currentId()));
+$('next').onclick = $('miniNext').onclick = skip;
 $('prev').onclick = back;
 $('seek').onchange = () => { seek(+$('seek').value); $('seek').blur(); };
 for (const mode of ['shuffle', 'smart']) {
@@ -781,11 +1034,12 @@ $('mix').onclick = async () => {
   // The crossfade slider sets the length; off would be a hard cut, so use 4 s then.
   try {
     if (!await engine.mixNow(+$('fade').value || 4)) message('The song is still loading. Try again in a moment.');
-  } finally { $('mix').disabled = false; }
+  } finally { $('mix').disabled = queue.index + 1 >= queue.ids.length; }
 };
 function showSpeed() {
   $('speedText').textContent = `${$('speed').value}%`;
-  $('speedNote').textContent = $('speed').value === '100' ? '' : `· ${$('speed').value}%`;
+  $('speedText').className = $('speed').value === '100' ? '' : 'changed';
+  $('speedReset').hidden = $('speed').value === '100';
 }
 $('speed').oninput = showSpeed;
 $('speed').onchange = () => { showSpeed(); engine.setSpeed(+$('speed').value / 100); lockScreenPosition(); };
@@ -793,8 +1047,15 @@ $('speedReset').onclick = () => { $('speed').value = 100; $('speed').onchange();
 $('fade').oninput = showFade;
 $('fade').onchange = () => { engine.refade(); save(); };
 $('search').oninput = render;
-$('tabLibrary').onclick = () => { view = 'library'; render(); };
-$('tabQueue').onclick = () => { view = 'queue'; render(); };
+$('tabLibrary').onclick = () => show('library');
+$('tabQueue').onclick = () => show('queue');
+// Tapping outside a sheet closes it.
+for (const dialog of document.querySelectorAll('dialog')) {
+  dialog.addEventListener('click', (event) => { if (event.target === dialog && event.offsetY < 0) dialog.close(''); });
+}
+$('folderNote').textContent = 'showDirectoryPicker' in window
+  ? 'Recommended: songs play straight from the folder, without a second copy. Keep the files there. Android does not allow the Downloads folder itself, but a folder inside it is fine.'
+  : 'This browser cannot play from a folder, so the app copies the songs. Android does not allow the Downloads folder itself.';
 $('tabLists').onclick = () => show('lists');
 setInterval(() => { if (playing) tick(); }, 500);
 setInterval(() => { if (playing) save(); }, 5000);
@@ -803,6 +1064,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && son
 (async () => {
   try {
     for (const song of await db.songs()) songs.set(song.id, song);
+    await nameSongs();
+    await checkFolders();
     playlists = (await db.lists() || []).map((list) => ({ ...list, ids: list.ids.filter((id) => songs.has(id)) }));
     const saved = await db.load();
     if (saved) {
@@ -818,6 +1081,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && son
   } catch (error) {
     message(`Could not open your library: ${error.message}`);
   }
+  history.replaceState({ view, opened }, '');
   songChanged();
   if (currentId() !== undefined) engine.preload(currentId());
   addMissingCovers().then(analyse);

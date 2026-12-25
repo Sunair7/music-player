@@ -131,6 +131,15 @@ function shuffled(ids, first, random = Math.random) {
 
 // The queue is {ids, index, original, mode}. `original` is the order before Shuffle or
 // Smart (`mode`), or null. `arrange(ids, current)` returns the new order, current first.
+// Title and artist from a file name such as "Artist - Title (Official Audio).mp3".
+function splitName(name) {
+  const base = name.replace(/\.[^.]+$/, '');
+  const clean = base.replace(/\s*[([](?:official\s+)?(?:music\s+|lyrics?\s+)?(?:audio|video|lyrics?|visuali[sz]er)\b[^)\]]*[)\]]/gi, '').trim() || base;
+  const parts = /^(.+?)\s+[-–]\s+(.+)$/.exec(clean);
+  if (!parts) return { title: clean, artist: '' };
+  return /^\d+$/.test(parts[1]) ? { title: parts[2], artist: '' } : { title: parts[2], artist: parts[1] };
+}
+
 // Playlists: {id, name, ids, fades}. A crossfade belongs to a pair of songs, so one song
 // can blend differently in each playlist and a pair keeps its value when it is moved.
 const pairKey = (a, b) => `${a}>${b}`;
@@ -181,5 +190,5 @@ function removeFromQueue(queue, id) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { pairKey, listFade, linkedPairs, removeFromList, loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue };
+  module.exports = { splitName, pairKey, listFade, linkedPairs, removeFromList, loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue };
 }

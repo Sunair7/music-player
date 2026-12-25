@@ -1,6 +1,6 @@
 // Run with: node tests/test.js
 const assert = require('node:assert');
-const { pairKey, listFade, linkedPairs, removeFromList, loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue } = require('../docs/lib.js');
+const { splitName, pairKey, listFade, linkedPairs, removeFromList, loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue } = require('../docs/lib.js');
 
 // Trimming
 const song = new Float32Array(1000).fill(0.5);
@@ -192,5 +192,15 @@ assert.strictEqual(listFade(mixtape, 2, 1), undefined);
 assert.strictEqual(listFade(undefined, 1, 2), undefined);
 assert.deepStrictEqual([...linkedPairs(mixtape)], [[1, 2], [2, 11]]); // 3 and 1 are not neighbours
 assert.deepStrictEqual(removeFromList(mixtape, 1), { id: 1, name: 'x', ids: [2, 11, 3], fades: { '2>11': 0 } });
+
+// Names of files without tags
+for (const [name, title, artist] of [
+  ['The Weeknd - Open Hearts (Audio).mp3', 'Open Hearts', 'The Weeknd'],
+  ['A - B (feat. C) [Official Music Video].mp3', 'B (feat. C)', 'A'],
+  ['X - Y (Lyric Video).m4a', 'Y', 'X'],
+  ['03 - Intro.mp3', 'Intro', ''],
+  ['Self-Titled.mp3', 'Self-Titled', ''],
+  ['(Audio).mp3', '(Audio)', ''],
+]) assert.deepStrictEqual(splitName(name), { title, artist });
 
 console.log('all checks passed');

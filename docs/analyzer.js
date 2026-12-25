@@ -1,9 +1,11 @@
 // Analyses one song after another in the background and saves each result.
 const ANALYSIS_VERSION = 1; // raise it to analyse every song again
 
-// broken(song) is called for a file that cannot be decoded at all.
-function createAnalyzer({ songs, progress, done, broken }) {
+// available(song): whether its file may be opened now. broken(song) is called for a file
+// that cannot be decoded at all.
+function createAnalyzer({ songs, progress, done, broken, available }) {
   let running = false;
+  const missing = new Set(); // files that could not be opened; tried again next time
 
   async function samplesOf(id) {
     // An offline context resamples while decoding: much less memory than full quality.
@@ -25,7 +27,8 @@ function createAnalyzer({ songs, progress, done, broken }) {
     });
   }
 
-  const waiting = () => [...songs.values()].filter((s) => !s.analysis || s.analysis.version !== ANALYSIS_VERSION);
+  const waiting = () => [...songs.values()].filter((s) => (!s.analysis || s.analysis.version !== ANALYSIS_VERSION)
+    && available(s) && !missing.has(s.id));
 
   // Safe to call at any time: does nothing while already running.
   return async function run() {
@@ -38,6 +41,12 @@ function createAnalyzer({ songs, progress, done, broken }) {
       progress(`Analysing songs: ${count + 1} of ${count + list.length}…`);
       count++;
       let result;
+      try {
+        await db.file(song.id);
+      } catch {
+        missing.add(song.id);
+        continue;
+      }
       try {
         const samples = await samplesOf(song.id);
         result = await inWorker(worker, samples);

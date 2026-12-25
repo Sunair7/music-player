@@ -27,29 +27,18 @@ Open that address once in Chrome on the phone, choose **Install app** (or **Add 
 
 To release an update, commit and push to `main`. The app picks it up the next time it opens with internet.
 
-## Phone checklist for milestone 5
+## Add your music
 
-1. Set **Crossfade** to about 8 s, keep **Match beats** ticked, and tap **Smart**.
-2. Listen to a few transitions between songs with clear drums: the drums should run together, not clatter.
-3. Untick **Match beats** and listen to the same transition again to compare.
-4. Screen off for 30 minutes: transitions keep working.
+- **Choose a folder** (recommended, Chrome 132 or newer): songs play straight from the folder, without a second copy. Keep the files there. Android blocks the Downloads folder itself, but a folder inside it is fine.
+- **Choose files**: the app keeps its own copy. Use it for loose files in Downloads.
+- Already have copies in the app? Choose the folder with the same songs, and the app drops its copies.
 
-Songs that are too different in speed, have no steady beat, or join seamlessly are not matched. That is intended.
+## Phone checklist
 
-## Phone checklist for playlists
-
-1. **Playlists**, **New playlist**, type a name, tap songs in the order you want, **Done**.
-2. Tap **Crossfade: automatic** between two songs, choose a length, **Save**.
-3. Tap **Play**, drag the position slider near the end of a song, and listen.
-4. Drag a song by **≡** to move it.
-5. Close the app fully and reopen it: the playlist and its crossfades are still there.
-
-## Phone checklist for DJ controls and folder import
-
-1. **Add songs**, **Choose a folder**, pick a folder with songs. Broken files are named and left out. Needs Chrome 132 or newer.
-2. Android blocks the Downloads folder itself. Use **Choose files** there, or move the songs into their own folder.
-3. Play a song with another one after it in the queue. Open **DJ controls** and tap **Mix now**: the next song fades in within about 2 seconds.
-4. Move **Speed** and listen, then tap **Reset**.
+1. Choose your music folder and play a song. Close the app fully, reopen it and play again. If it asks for access to the folder, tap **Allow**.
+2. Tap the small player at the bottom to open the full one. Android's back gesture closes it.
+3. In a playlist, tap **Crossfade** between two songs, set a length and listen to the change.
+4. Lock the screen and check that songs keep changing.
 
 ## Developer check
 
