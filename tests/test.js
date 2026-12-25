@@ -82,4 +82,52 @@ for (const [encoding, description] of [[0, [65, 0]], [1, [0xff, 0xfe, 65, 0, 0, 
   assert.deepStrictEqual([...tags.cover.data], [9, 8, 7]);
 }
 
+// Analysis: drum-like clicks at a known tempo, and chords in a known key.
+const { analyze, camelot, tempoAndKey, beatTimes } = require('../docs/analysis.js');
+const hz = 11025;
+function clicks(bpm, first, seconds) {
+  const out = new Float32Array(hz * seconds);
+  let seed = 1;
+  for (let t = first; t < seconds - 0.1; t += 60 / bpm) {
+    for (let i = 0; i < 400; i++) {
+      seed = (seed * 16807) % 2147483647;
+      out[Math.round(t * hz) + i] = (seed / 2147483647 - 0.5) * Math.exp(-i / 80);
+    }
+  }
+  return out;
+}
+for (const bpm of [75, 93.5, 120, 171]) {
+  const found = analyze(clicks(bpm, 0.37, 40), hz);
+  assert(Math.abs(found.bpm - bpm) < 0.6, `tempo ${found.bpm} for ${bpm}`);
+  // Beats in the middle of the song land on the clicks.
+  for (const t of found.beats.slice(5, -5)) {
+    const off = (t - 0.37) / (60 / bpm);
+    assert(Math.abs(off - Math.round(off)) * (60 / bpm) < 0.03, `beat at ${t} for ${bpm}`);
+  }
+}
+function chords(list) {
+  const out = new Float32Array(hz * 2 * list.length);
+  list.forEach((notes, c) => {
+    for (let i = 0; i < hz * 2; i++) {
+      out[c * hz * 2 + i] = notes.reduce((sum, n) => sum + Math.sin((2 * Math.PI * 440 * 2 ** ((n - 69) / 12) * i) / hz), 0) / 6;
+    }
+  });
+  return out;
+}
+const C = [60, 64, 67], F = [65, 69, 72], G = [67, 71, 74], Am = [57, 60, 64], Dm = [62, 65, 69], E = [64, 68, 71];
+assert.deepStrictEqual(analyze(chords([C, F, G, C]), hz).key, { tonic: 0, mode: 'major' });
+assert.deepStrictEqual(analyze(chords([Am, Dm, E, Am]), hz).key, { tonic: 9, mode: 'minor' });
+assert.deepStrictEqual(analyze(new Float32Array(hz * 5), hz), { bpm: 0, beats: [], key: null });
+assert.deepStrictEqual(analyze(new Float32Array(10), hz), { bpm: 0, beats: [], key: null });
+
+assert.deepStrictEqual([[0, 'major'], [7, 'major'], [9, 'minor'], [4, 'minor']].map(([tonic, mode]) => camelot({ tonic, mode })),
+  ['8B', '9B', '8A', '9A']);
+
+// Corrections
+const found = { analysis: { bpm: 100, beats: [0.5, 1.1], key: null } };
+assert.strictEqual(beatTimes(found, 5), found.analysis.beats);
+assert.strictEqual(tempoAndKey({ ...found, manual: { bpm: 50 } }).bpm, 50);
+assert.deepStrictEqual(beatTimes({ ...found, manual: { bpm: 60 } }, 3), [0.5, 1.5, 2.5]);
+assert.deepStrictEqual(beatTimes({ ...found, manual: { anchor: 1.5, bpm: 60 } }, 3), [0.5, 1.5, 2.5]);
+
 console.log('all checks passed');

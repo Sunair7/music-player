@@ -11,8 +11,8 @@ header .button { margin-left: auto; display: inline-flex; align-items: center; p
 header .button input { position: absolute; opacity: 0; inset: 0; width: 100%; }
 #search { width: 100%; }
 main { flex: 1; overflow-y: auto; padding: 0 12px; }
-#message:empty { display: none; }
-#message, small, #empty { color: var(--dim); }
+#message:empty, #analysing:empty { display: none; }
+#message, #analysing, small, #empty { color: var(--dim); }
 ul { list-style: none; margin: 0; padding: 0; }
 li { display: flex; gap: 4px; }
 li button { background: none; }
@@ -36,5 +36,10 @@ progress { display: block; width: 100%; height: 6px; accent-color: var(--accent)
 .transport { justify-content: center; margin: 6px 0; }
 #play, #prev, #next { min-width: 60px; font-size: 20px; }
 dialog { background: var(--panel); color: var(--text); border: 0; border-radius: 12px; width: min(90vw, 360px); }
+input[type=number] { font: inherit; color: var(--text); background: var(--bg); border: 0; border-radius: 8px; min-height: 44px; padding: 8px; width: 7em; }
+#beat { margin-left: auto; width: 28px; height: 28px; border-radius: 50%; background: var(--bg); }
+#beat.on { background: var(--accent); }
+dialog select { background: var(--bg); }
+dialog button:disabled { opacity: 0.5; }
 dialog form { display: flex; flex-direction: column; gap: 8px; }
 dialog button { background: var(--bg); }

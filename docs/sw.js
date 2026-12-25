@@ -1,6 +1,7 @@
 // Lets the app open without internet. Network first, so updates arrive by themselves.
 const CACHE = 'app-v1';
 const FILES = ['./', 'index.html', 'style.css', 'lib.js', 'db.js', 'engine.js', 'app.js',
+  'analysis.js', 'analyzer.js', 'worker.js',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (event) => {

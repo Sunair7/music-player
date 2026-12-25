@@ -192,7 +192,8 @@ function row(song, onTap) {
   const title = document.createElement('span');
   title.textContent = song.title;
   const detail = document.createElement('small');
-  detail.textContent = [song.artist, song.album].filter(Boolean).join(' · ');
+  detail.textContent = detailText(song);
+  item.dataset.id = song.id;
   main.append(title, detail);
   main.onclick = onTap;
   const more = document.createElement('button');
@@ -202,6 +203,79 @@ function row(song, onTap) {
   item.append(cover(song), main, more);
   return item;
 }
+
+// --- Tempo and key -------------------------------------------------------------------
+function detailText(song) {
+  const { bpm, key } = tempoAndKey(song);
+  return [song.artist, song.album, bpm ? `${Math.round(bpm)} BPM` : '', key ? camelot(key) : '']
+    .filter(Boolean).join(' · ');
+}
+
+const analyse = createAnalyzer({
+  songs,
+  progress: (text) => { $('analysing').textContent = text; },
+  // Only that row is updated: rebuilding the list would disturb scrolling.
+  done: (song) => {
+    const detail = $('list').querySelector(`li[data-id="${song.id}"] small`);
+    if (detail) detail.textContent = detailText(song);
+  },
+});
+
+let editing = null; // the song in the tempo and key dialog
+let anchor; // beat position tapped there, not saved yet
+
+for (const mode of ['major', 'minor']) {
+  for (let tonic = 0; tonic < 12; tonic++) $('key').add(new Option(keyName({ tonic, mode }), `${tonic} ${mode}`));
+}
+
+function editTempo(song) {
+  editing = song;
+  anchor = song.manual && song.manual.anchor;
+  const { bpm, key } = tempoAndKey(song);
+  $('tempoTitle').textContent = song.title;
+  $('bpm').value = bpm || '';
+  $('key').value = key ? `${key.tonic} ${key.mode}` : '';
+  $('tap').disabled = engine.id() !== song.id;
+  $('tempo').returnValue = '';
+  $('tempo').showModal();
+  blink();
+}
+
+// The dot lights up on every beat, so a wrong tempo or position can be seen.
+function blink() {
+  if (!$('tempo').open) return;
+  if (engine.id() === editing.id && playing) {
+    const bpm = +$('bpm').value;
+    const times = beatTimes({ ...editing, manual: { ...editing.manual, bpm, anchor } }, engine.duration() + 1);
+    const now = engine.fileTime();
+    $('beat').classList.toggle('on', times.some((t) => now >= t && now - t < 0.12));
+  }
+  requestAnimationFrame(blink);
+}
+
+$('halve').onclick = () => { $('bpm').value = +($('bpm').value / 2).toFixed(1); };
+$('double').onclick = () => { $('bpm').value = +($('bpm').value * 2).toFixed(1); };
+$('tap').onclick = () => { if (engine.id() === editing.id) anchor = engine.fileTime(); };
+
+$('tempo').onclose = async () => {
+  const choice = $('tempo').returnValue;
+  if (choice !== 'save' && choice !== 'reset') return;
+  const found = editing.analysis || {};
+  const manual = {};
+  if (choice === 'save') {
+    // Only what differs from the detected values counts as a correction.
+    const bpm = +$('bpm').value;
+    if (bpm >= 30 && bpm <= 300 && bpm !== found.bpm) manual.bpm = bpm;
+    const [tonic, mode] = $('key').value.split(' ');
+    if (mode && !(found.key && found.key.tonic === +tonic && found.key.mode === mode)) {
+      manual.key = { tonic: +tonic, mode };
+    }
+    if (anchor !== undefined) manual.anchor = anchor;
+  }
+  editing.manual = manual;
+  await db.update(editing);
+  render();
+};
 
 // --- Drag to reorder the queue -------------------------------------------------------
 let dragging = false;
@@ -293,13 +367,14 @@ function menu(song) {
   $('menu').returnValue = '';
   $('menu').onclose = async () => {
     const choice = $('menu').returnValue;
+    if (choice === 'tempo') editTempo(song);
     if (choice === 'next' || choice === 'last') changeQueue(enqueue(queue, song.id, choice === 'next'));
     if (choice === 'remove' && confirm(`Remove "${song.title}" from this app? The file on your phone stays.`)) {
       const wasCurrent = song.id === currentId();
       if (wasCurrent) { pause(); engine.stop(); resumeAt = 0; }
-      await db.remove(song.id);
       queue = removeFromQueue(queue, song.id);
-      songs.delete(song.id);
+      songs.delete(song.id); // first, so the analysis cannot save it again
+      await db.remove(song.id);
       URL.revokeObjectURL(covers.get(song.id));
       covers.delete(song.id);
       engine.refresh();
@@ -373,6 +448,7 @@ $('import').onchange = async () => {
   message(`Added ${added}.` + (skipped ? ` ${skipped} already there.` : '') + (failed ? ` ${failed} failed.` : ''));
   $('import').value = '';
   render();
+  analyse();
 };
 
 // Songs imported before covers existed get theirs from the stored file.
@@ -440,7 +516,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && son
   }
   songChanged();
   if (currentId() !== undefined) engine.preload(currentId());
-  addMissingCovers();
+  addMissingCovers().then(analyse);
 })();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

@@ -17,6 +17,7 @@
 
 <main>
   <p id="message" role="status"></p>
+  <p id="analysing"></p>
   <p id="empty" hidden>No songs yet. Tap “Add songs” and pick MP3s from your Downloads folder.</p>
   <ul id="list"></ul>
 </main>
@@ -56,6 +57,7 @@
 <dialog id="menu">
   <form method="dialog">
     <p id="menuTitle"></p>
+    <button value="tempo">Tempo and key</button>
     <button value="next">Play next</button>
     <button value="last">Add to end of queue</button>
     <button value="remove">Remove from app</button>
@@ -63,9 +65,28 @@
   </form>
 </dialog>
 
+<dialog id="tempo">
+  <form method="dialog">
+    <p id="tempoTitle"></p>
+    <label>Tempo (BPM) <input type="number" id="bpm" min="30" max="300" step="0.1"></label>
+    <div class="row">
+      <button type="button" id="halve">Half</button>
+      <button type="button" id="double">Double</button>
+      <span id="beat" aria-hidden="true"></span>
+    </div>
+    <button type="button" id="tap">Tap on a beat (while this song plays)</button>
+    <label>Key <select id="key"><option value="">unknown</option></select></label>
+    <button value="save">Save</button>
+    <button value="reset">Back to detected values</button>
+    <button value="" formnovalidate>Cancel</button>
+  </form>
+</dialog>
+
 <audio id="helper" loop></audio>
 <script src="lib.js"></script>
+<script src="analysis.js"></script>
 <script src="db.js"></script>
 <script src="engine.js"></script>
+<script src="analyzer.js"></script>
 <script src="app.js"></script>
 </html>

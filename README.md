@@ -2,7 +2,7 @@
 
 A personal music player for Android with gapless playback and crossfade. Your music stays on the phone.
 
-Milestones 1 (the player) and 2 (crossfade) are built.
+Milestones 1 (the player), 2 (crossfade) and 3 (tempo and key analysis) are built.
 
 ## Try it over home Wi-Fi
 
@@ -27,13 +27,13 @@ Open that address once in Chrome on the phone, choose **Install app** (or **Add 
 
 To release an update, commit and push to `main`. The app picks it up the next time it opens with internet.
 
-## Phone checklist
+## Phone checklist for milestone 3
 
-1. Tap a song you have not played yet: it starts at once. Listen about two seconds in for a click, skip or echo.
-2. Cover art shows in the list, the player and on the lock screen.
-3. Open **Queue** and drag a song by its ≡ handle.
-4. Set **Crossfade** to a value like 0.5 s and listen to a transition.
-5. Screen off for 30 minutes: songs keep following each other.
+1. Open the app and leave it open: it analyses your songs one by one ("Analysing songs: …"). It continues the next time if you close it.
+2. Each song then shows its tempo (BPM) and a key code such as 8A.
+3. Scroll and play music while it analyses: nothing should freeze or stutter.
+4. Play a song you know well, open ⋯ then **Tempo and key**. The dot should blink on the beat (Bluetooth adds a small delay).
+5. If it blinks twice too fast or slow, use **Half** or **Double**. If it is between the beats, tap **Tap on a beat** on a beat, then **Save**.
 
 ## Developer check
 

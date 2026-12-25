@@ -221,6 +221,11 @@ function createEngine(hooks) {
       if (current.element) return Number.isFinite(current.element.duration) ? current.element.duration : 0;
       return current.song.length;
     },
+    // Seconds from the start of the file, which is what beat times count from.
+    fileTime() {
+      if (!current) return 0;
+      return current.element ? current.element.currentTime : current.song.from + this.position();
+    },
     position() {
       if (!current) return 0;
       if (current.element) return current.element.currentTime;
