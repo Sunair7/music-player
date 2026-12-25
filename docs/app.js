@@ -1,4 +1,5 @@
 const $ = (id) => document.getElementById(id);
+const phone = window.Phone; // the Android app around this page; undefined in a browser
 const songs = new Map();
 let playlists = []; // {id, name, ids, fades}
 let opened = null; // id of the playlist on screen
@@ -13,6 +14,7 @@ let starts = 0; // only the newest request controls the loading bar
 
 const engine = createEngine({
   file: (id) => db.file(id),
+  opening: phone && ((id) => db.opening(id)),
   info: (id) => songs.get(id),
   even: () => $('even').checked,
   fade: (from, to, seamless) => listFade(playlist(queue.list), from, to)
@@ -48,7 +50,7 @@ function message(text) {
 }
 function cannotPlay(id, error) {
   const why = {
-    NotFoundError: 'the file is no longer in your folder',
+    NotFoundError: phone ? 'the file is no longer on this phone' : 'the file is no longer in your folder',
     EncodingError: 'the file is broken',
   }[error.name] || error.message;
   return `Cannot play “${songs.get(id).title}”: ${why}.`;
@@ -105,7 +107,7 @@ function silentWav(seconds = 10, rate = 8000) {
   return URL.createObjectURL(new Blob([data], { type: 'audio/wav' }));
 }
 const helper = $('helper');
-helper.src = silentWav();
+if (!phone) helper.src = silentWav(); // the Android app stays awake by itself
 // A phone call or unplugging pauses the helper; the music follows it. Both events
 // arrive late, so check what the helper is doing now.
 helper.onpause = () => { if (helper.paused && playing) pause(); };
@@ -115,7 +117,7 @@ helper.onplay = () => { if (!helper.paused && !playing) resume(); };
 function setPlaying(value) {
   playing = value;
   const ctx = engine.context();
-  if (value) { ctx.resume(); helper.play().catch(() => {}); }
+  if (value) { ctx.resume(); if (!phone) helper.play().catch(() => {}); }
   else { ctx.suspend(); helper.pause(); }
   for (const button of [$('play'), $('miniPlay')]) {
     button.querySelector('use').setAttribute('href', value ? '#i-pause' : '#i-play');
@@ -128,7 +130,7 @@ function setPlaying(value) {
 
 function showLoading(on) {
   $('loading').hidden = !on;
-  for (const bar of document.querySelectorAll('.loadingBar')) bar.hidden = !on;
+  $('miniArtist').textContent = on ? 'Loading song…' : (songs.get(currentId()) || { artist: '' }).artist;
 }
 
 async function start(offset) {
@@ -189,6 +191,8 @@ async function seek(seconds) {
 // --- Lock screen ---------------------------------------------------------------------
 function lockScreenPosition() {
   const duration = engine.duration();
+  const song = songs.get(currentId());
+  if (phone && song) phone.show(song.media ?? -1, song.title, song.artist, Math.round(duration * 1000), Math.round(position() * 1000), playing, +$('speed').value / 100);
   if (!('mediaSession' in navigator) || !duration) return;
   navigator.mediaSession.setPositionState({ duration, position: engine.position(), playbackRate: +$('speed').value / 100 });
 }
@@ -234,12 +238,45 @@ function tick() {
   $('time').textContent = clock(at);
   $('duration').textContent = duration ? clock(duration) : '';
   followLyrics();
+  drawShape(duration ? at / duration : 0);
+  const mixAt = engine.mixAt();
+  $('nextWhen').textContent = mixAt === null || !playing ? 'Next' : `Next in ${clock(Math.max(0, mixAt - at) / (+$('speed').value / 100))}`;
+}
+
+// The current song's loudness as bars. The part after the next song comes in has that
+// song's colour.
+function drawShape(done) {
+  if ($('player').hidden) return;
+  const canvas = $('shape');
+  const [width, height, sharp] = [canvas.clientWidth, canvas.clientHeight, devicePixelRatio];
+  if (canvas.width !== Math.round(width * sharp) || canvas.height !== Math.round(height * sharp)) {
+    canvas.width = Math.round(width * sharp);
+    canvas.height = Math.round(height * sharp);
+  }
+  const bars = Math.floor(width / 4);
+  const shape = engine.shape(bars);
+  const mixAt = engine.mixAt();
+  const joins = mixAt === null ? 1 : mixAt / engine.duration();
+  const style = getComputedStyle(document.documentElement);
+  const [accent, next, dim] = ['--accent', '--next', '--dim'].map((name) => style.getPropertyValue(name));
+  const pen = canvas.getContext('2d');
+  pen.setTransform(sharp, 0, 0, sharp, 0, 0);
+  pen.clearRect(0, 0, width, height);
+  for (let i = 0; i < bars; i++) {
+    const tall = Math.max(3, (shape ? shape[i] : 0) * height);
+    const at = (i + 0.5) / bars;
+    pen.fillStyle = at >= joins ? next : at <= done ? accent : dim;
+    pen.globalAlpha = at <= done || at >= joins ? 1 : 0.45;
+    pen.beginPath();
+    pen.roundRect(i * 4, (height - tall) / 2, 2.5, tall, 1.25);
+    pen.fill();
+  }
 }
 
 function library() {
   const words = $('search').value.toLowerCase();
   return [...songs.values()]
-    .filter((s) => `${s.title} ${s.artist} ${s.album}`.toLowerCase().includes(words))
+    .filter((s) => !s.gone && `${s.title} ${s.artist} ${s.album}`.toLowerCase().includes(words))
     .sort((a, b) => a.artist.localeCompare(b.artist) || a.album.localeCompare(b.album)
       || a.track - b.track || a.title.localeCompare(b.title));
 }
@@ -252,22 +289,58 @@ function cover(song) {
   // No picture: the first letter, on a colour that belongs to the artist.
   box.setAttribute('aria-hidden', 'true');
   box.textContent = ([...song.title][0] || '').toUpperCase();
-  const hue = [...(song.artist || song.title)].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) % 360, 7);
-  box.style.setProperty('--hue', hue);
+  box.style.setProperty('--own', ownHue(song));
   return box;
+}
+const ownHue = (song) => [...(song.artist || song.title)].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) % 360, 7);
+
+// --- Colours from the cover ------------------------------------------------------------
+const colours = new Map(); // song id -> {hue, tint}
+async function colourOf(song) {
+  if (!song.cover) return { hue: ownHue(song), tint: 0.09 };
+  if (!colours.has(song.id)) {
+    try {
+      const image = await createImageBitmap(song.cover);
+      const canvas = new OffscreenCanvas(24, 24);
+      const pen = canvas.getContext('2d');
+      pen.drawImage(image, 0, 0, 24, 24);
+      colours.set(song.id, mainColour(pen.getImageData(0, 0, 24, 24).data));
+    } catch { // an unreadable picture
+      return { hue: ownHue(song), tint: 0.09 };
+    }
+  }
+  return colours.get(song.id);
+}
+
+let shownHue = 65;
+async function showColours() {
+  const song = songs.get(currentId()), after = songs.get(queue.ids[queue.index + 1]);
+  if (!song) return;
+  const [now, next] = await Promise.all([colourOf(song), after ? colourOf(after) : null]);
+  if (songs.get(currentId()) !== song) return; // moved on meanwhile
+  const style = document.documentElement.style;
+  shownHue += ((now.hue - shownHue) % 360 + 540) % 360 - 180; // the short way round
+  style.setProperty('--hue', shownHue);
+  style.setProperty('--tint', now.tint);
+  if (!next) return;
+  // Two songs with the same colour would hide the join.
+  const close = Math.abs(((next.hue - now.hue) % 360 + 540) % 360 - 180) < 40;
+  style.setProperty('--next-hue', close ? now.hue + 150 : next.hue);
+  style.setProperty('--next-tint', Math.max(0.07, next.tint));
 }
 
 // Rebuilt only when the song or its picture changes, so it does not flicker.
 function showCover(place, song) {
   const key = `${song.id} ${coverUrl(song)}`;
-  if (place.dataset.key === key) return;
+  if (place.dataset.key === key) return false;
   place.dataset.key = key;
   place.replaceChildren(cover(song));
+  return true;
 }
 
 function row(song, onTap) {
   const item = document.createElement('li');
-  if (song.id === currentId()) item.className = 'current';
+  item.className = `${song.id === currentId() ? 'current' : ''} ${song.gone ? 'gone' : ''}`;
   const main = document.createElement('button');
   main.className = 'song';
   const title = document.createElement('span');
@@ -292,7 +365,7 @@ function row(song, onTap) {
 
 // --- Tempo and key -------------------------------------------------------------------
 function detailText(song) {
-  return [song.artist, song.album, song.fade === undefined ? '' : `crossfade ${song.fade} s`]
+  return [song.gone ? 'Not on this phone any more' : '', song.artist, song.album, song.fade === undefined ? '' : `crossfade ${song.fade} s`]
     .filter(Boolean).join(' · ');
 }
 
@@ -508,8 +581,13 @@ function show(name, deeper = false) {
   if (current) current.scrollIntoView({ block: 'center' });
 }
 
-function showPlayer(visible) {
+function showPlayer(visible, words = false) {
   $('player').hidden = !visible;
+  $('player').classList.toggle('words', words);
+  $('lyrics').hidden = !words;
+  $('closePlayer').setAttribute('aria-label', words ? 'Close the lyrics' : 'Close the player');
+  shownLyrics = undefined;
+  render();
   $('app').inert = visible;
   (visible ? $('closePlayer') : $('openPlayer')).focus({ preventScroll: true });
 }
@@ -518,12 +596,18 @@ $('openPlayer').onclick = () => {
   $('player').scrollTop = 0;
   showPlayer(true);
 };
+$('lyricsOpen').onclick = () => {
+  history.pushState({ view, opened, player: true, words: true }, '');
+  showPlayer(true, true);
+  lyrics.run();
+};
 $('closePlayer').onclick = $('goBack').onclick = () => history.back();
 
 onpopstate = ({ state }) => {
   if (!state) return;
   const player = Boolean(state.player) && currentId() !== undefined;
-  if (player === $('player').hidden) showPlayer(player);
+  const words = player && Boolean(state.words);
+  if (player === $('player').hidden || words === $('lyrics').hidden) showPlayer(player, words);
   if (state.view === view && state.opened === opened) return;
   view = state.view;
   opened = state.opened;
@@ -532,9 +616,12 @@ onpopstate = ({ state }) => {
 
 // The saved order counts, so a playlist never starts shuffled.
 function playFrom(list, index) {
-  if (!list.ids.length) return;
-  queue = { ids: [...list.ids], index, original: null, list: list.id };
-  jump(index);
+  const here = (id) => !songs.get(id).gone;
+  const ids = list.ids.filter(here);
+  if (!ids.length || (songs.get(list.ids[index]).gone && index)) return message('This file is no longer on the phone.');
+  const at = list.ids.slice(0, index).filter(here).length;
+  queue = { ids, index: at, original: null, list: list.id };
+  jump(at);
 }
 
 function changeList(list, ids) {
@@ -603,11 +690,15 @@ const screens = {
     name.className = 'title';
     name.textContent = list.name;
     const lines = document.createElement('span');
-    lines.className = 'lines grow';
+    lines.className = 'lines';
     const count = document.createElement('small');
     count.textContent = songCount(list.ids.length);
     lines.append(name, count);
-    open.append(cover(songs.get(list.ids[0]) || { title: list.name, artist: '' }), lines, icon('open'));
+    const covers = document.createElement('span');
+    covers.className = 'covers';
+    const first = list.ids.slice(0, 4).map((id) => songs.get(id));
+    covers.append(...(first.length === 4 ? first : [first[0] || { title: list.name, artist: '' }]).map(cover));
+    open.append(covers, lines);
     open.onclick = () => { opened = list.id; show('list', true); };
     if (list.id === queue.list) item.className = 'current';
     item.append(open);
@@ -677,6 +768,8 @@ let lyricLines = []; // timed lines on screen
 let shownLyrics; // what is on screen, so it is not rebuilt (and scrolled back) without need
 let touchedAt = 0; // the user scrolls: do not pull the text away
 
+const geniusLink = (song) => `https://genius.com/search?q=${encodeURIComponent(`${song.artist} ${song.title}`.trim())}`;
+
 function showLyrics() {
   const song = songs.get(currentId());
   if (!song || $('lyrics').hidden) return;
@@ -685,13 +778,15 @@ function showLyrics() {
   shownLyrics = { id: song.id, state };
   touchedAt = 0;
   lyricLines = parseLyrics(state.synced);
-  $('genius').href = `https://genius.com/search?q=${encodeURIComponent(`${song.artist} ${song.title}`.trim())}`;
+  $('genius').href = geniusLink(song);
   const note = {
-    off: 'Finding lyrics is switched off. You can turn it on further down, under Listening.',
+    off: 'Finding lyrics is switched off. You can turn it on in the library, under Settings.',
     small: 'This file is too short to look up by itself. Tap “Search again” to try.',
     soon: 'Looking for lyrics…',
     offline: 'No internet. The app looks for lyrics as soon as you are online.',
   }[state] || (state.instrumental ? 'This song has no words.' : state.none ? 'No lyrics found. Try “Search again” with other words.' : '');
+  $('lyricsHelp').hidden = !note || state === 'soon' || Boolean(state.instrumental); // otherwise in the ⋮ menu
+  $('lyricsLines').classList.toggle('still', !lyricLines.length);
   const add = (tag, text, className = '') => {
     const element = document.createElement(tag);
     element.textContent = text;
@@ -721,22 +816,13 @@ function followLyrics() {
   if (before) before.classList.remove('now');
   if (!now) return;
   now.classList.add('now');
-  if (Date.now() - touchedAt > 4000) box.scrollTo({ top: now.offsetTop - (box.clientHeight - now.offsetHeight) / 2, behavior: calm.matches ? 'auto' : 'smooth' });
+  if (Date.now() - touchedAt > 4000) box.scrollTo({ top: now.offsetTop - (box.clientHeight - now.offsetHeight) / 2, behavior: calm.matches || !before ? 'auto' : 'smooth' });
 }
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 for (const kind of ['pointerdown', 'touchmove', 'wheel']) $('lyricsLines').addEventListener(kind, () => { touchedAt = Date.now(); }, { passive: true });
 
-$('lyricsOpen').onclick = () => {
-  const open = $('lyrics').hidden;
-  $('lyrics').hidden = !open;
-  $('art').hidden = open;
-  $('lyricsOpen').setAttribute('aria-pressed', open);
-  shownLyrics = undefined;
-  showLyrics();
-  lyrics.run();
-};
-$('lyricsAgain').onclick = async () => {
-  const song = songs.get(currentId());
+$('lyricsAgain').onclick = () => searchLyrics(songs.get(currentId()));
+async function searchLyrics(song) {
   const words = await ask({ title: 'Search lyrics', text: 'Type the song and the artist.', value: `${song.title} ${song.artist}`.trim(), ok: 'Search' });
   if (!words) return;
   message('Looking for lyrics…');
@@ -745,7 +831,7 @@ $('lyricsAgain').onclick = async () => {
   } catch {
     message('Could not reach the lyrics service. Try again later.');
   }
-};
+}
 $('findLyrics').onchange = () => { save(); showLyrics(); lyrics.run(); };
 addEventListener('online', () => { showLyrics(); lyrics.run(); });
 addEventListener('offline', showLyrics);
@@ -801,6 +887,8 @@ $('removeChosen').onclick = async () => {
 // What an empty screen says, and what its button does: [text, button, action].
 const hints = {
   library: () => {
+    if (phone && locked && !songs.size) return ['Mix plays the music on this phone. The music never leaves it.', 'Allow music access', () => phone.ask()];
+    if (phone && !locked && !library().length && !$('search').value) return ['No music found. Files under 1 MB are left out.', 'Look again', syncPhone];
     if (!songs.size) return ['Your songs show up here. They stay on this phone.', 'Add songs', () => $('add').click()];
     return library().length ? null : ['No song matches your search.', 'Clear search', () => { $('search').value = ''; render(); }];
   },
@@ -815,7 +903,7 @@ function showSummary() {
   const list = playlist(opened);
   $('heading').textContent = { library: 'Library', queue: 'Queue', lists: 'Playlists', list: list && list.name, pick: 'Add songs', select: 'Select songs' }[view];
   $('summary').textContent = {
-    library: () => songCount(songs.size),
+    library: () => (songs.size ? songCount([...songs.values()].filter((s) => !s.gone).length) : ''),
     queue: () => (queue.ids.length ? `Song ${queue.index + 1} of ${queue.ids.length}` : ''),
     lists: () => '',
     list: () => songCount(list.ids.length),
@@ -825,6 +913,7 @@ function showSummary() {
   $('removeChosen').disabled = !chosen.size;
 }
 
+let shownIndex = 0;
 function render() {
   if ((view === 'list' || view === 'pick') && !playlist(opened)) view = 'lists'; // deleted
   const rows = screens[view]();
@@ -835,7 +924,11 @@ function render() {
   $('goBack').hidden = !deep;
   $('search').hidden = !['library', 'pick', 'select'].includes(view) || !songs.size;
   $('search').placeholder = view === 'select' ? 'Search songs or folder names' : 'Search songs, artists, albums';
-  $('add').hidden = $('select').hidden = view !== 'library' || !songs.size;
+  $('select').hidden = $('shuffleAll').hidden = view !== 'library' || !songs.size;
+  $('add').hidden = Boolean(phone) || view !== 'library' || !songs.size;
+  $('openSettings').hidden = view !== 'library';
+  $('chooseSmall').hidden = Boolean(phone); // the Android app leaves small files out anyway
+  $('list').className = view === 'lists' ? 'wall' : '';
   $('removeChosen').hidden = $('selectTools').hidden = view !== 'select';
   $('newList').hidden = view !== 'lists' || !playlists.length;
   $('saveQueue').hidden = view !== 'queue' || !queue.ids.length;
@@ -855,14 +948,23 @@ function render() {
     $('title').textContent = $('miniTitle').textContent = song.title;
     $('artist').textContent = [song.artist, song.album].filter(Boolean).join(' · ');
     $('miniArtist').textContent = song.artist;
-    showCover($('art'), song);
+    const forward = queue.index >= shownIndex;
+    shownIndex = queue.index;
+    if (showCover($('art'), song) && !$('player').hidden && !calm.matches) {
+      // The next cover moves over from the edge, or the previous one comes back.
+      $('art').animate([{ transform: `translateX(${forward ? 70 : -110}%) scale(0.82)`, opacity: 0.5 }, {}], { duration: 520, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+    }
     showCover($('miniArt'), song);
     showLyrics();
     const list = playlist(queue.list);
     $('from').textContent = list ? `Playing “${list.name}”` : `Song ${queue.index + 1} of ${queue.ids.length}`;
     const next = songs.get(queue.ids[queue.index + 1]);
-    $('mix').disabled = !next;
-    $('mixText').textContent = next ? `Mix into ${next.title} now` : 'No next song to mix into';
+    if (!$('lyrics').hidden) $('from').textContent = [song.title, song.artist].filter(Boolean).join(' · ');
+    $('mix').hidden = $('upNext').hidden = !next;
+    $('nextWhen').hidden = !next;
+    $('nextTitle').textContent = next ? next.title : 'This is the last song';
+    if (next) showCover($('upNext'), next);
+    showColours();
   } else if (!$('player').hidden) history.back();
   $('shuffle').setAttribute('aria-pressed', orderMode() === 'shuffle');
   $('smart').setAttribute('aria-pressed', orderMode() === 'smart');
@@ -879,6 +981,7 @@ function changeQueue(changed) {
 const removeSong = (song) => removeSongs([song.id]);
 
 async function removeSongs(ids) {
+  if (phone) await db.saveRemoved([...new Set([...await db.removed(), ...ids.map((id) => songKey(songs.get(id)))])]);
   if (ids.includes(currentId())) { pause(); engine.stop(); resumeAt = 0; }
   for (const id of ids) {
     queue = removeFromQueue(queue, id);
@@ -899,11 +1002,17 @@ function menu(song) {
   const list = view === 'list' ? playlist(opened) : null;
   $('menuTitle').textContent = song.title;
   $('unlist').hidden = !list;
+  $('menuWords').hidden = $('menuGenius').hidden = $('player').hidden;
   $('menuFade').hidden = Boolean(list); // the playlist has its own, between the songs
   $('menu').returnValue = '';
   $('menu').onclose = async () => {
     const choice = $('menu').returnValue;
     if (choice === 'tempo') editTempo(song);
+    if (choice === 'words') searchLyrics(song);
+    if (choice === 'genius') {
+      if (phone) location.href = geniusLink(song); // Android opens it in the browser instead
+      else window.open(geniusLink(song), '_blank', 'noopener');
+    }
     if (choice === 'fade') {
       // In a playing playlist this pair's crossfade is the playlist's.
       const from = playlist(queue.list);
@@ -1001,6 +1110,12 @@ let locked = false;
 let lost = false; // Chrome reports access, yet Android refuses to open the files
 
 async function checkFolders() {
+  if (phone) {
+    locked = !phone.allowed();
+    $('unlock').hidden = !locked || !songs.size;
+    $('unlock').textContent = 'Allow music access';
+    return;
+  }
   const folders = await db.folders();
   const states = await Promise.all(folders.map((f) => f.handle.queryPermission({ mode: 'read' })));
   locked = states.some((state) => state !== 'granted') && [...songs.values()].some((s) => s.linked);
@@ -1010,6 +1125,7 @@ async function checkFolders() {
 
 // Must be called from a tap. True if every folder may be read.
 async function unlock() {
+  if (phone) { phone.ask(); return false; }
   try {
     for (const { handle } of await db.folders()) await handle.requestPermission({ mode: 'read' });
   } catch { /* not from a tap, or the folder is gone: still locked */ }
@@ -1027,6 +1143,7 @@ function folderLost() {
 
 async function askForFolder() {
   await checkFolders();
+  if (phone) return message(locked ? 'Allow access to your music to go on listening.' : 'Android did not open this file. Try again.');
   const yes = await ask({
     title: 'Your music folder cannot be opened',
     text: locked ? 'Allow access to it to go on listening.'
@@ -1103,6 +1220,7 @@ async function markSeen(id, paths) {
 // Adds songs that appeared in the folders since the last look. Says nothing if there are none.
 let lastLook = 0;
 async function findNewSongs() {
+  if (phone) return syncPhone();
   if (locked || Date.now() - lastLook < 60000) return;
   lastLook = Date.now();
   for (const folder of await db.folders()) {
@@ -1229,14 +1347,167 @@ async function addMissingCovers() {
   const missing = [...songs.values()].filter((s) => s.cover === undefined && (!s.linked || !locked));
   for (const song of missing) {
     try {
-      song.cover = await thumbnail((await tagsOf(await db.file(song.id))).cover);
-      if (songs.has(song.id)) await db.update(song);
+      // Android has the pictures ready; it answers "not found" for songs without one.
+      song.cover = phone ? await db.cover(song.id).catch(() => null) : await thumbnail((await tagsOf(await db.file(song.id))).cover);
+      if (!songs.has(song.id)) continue;
+      await db.update(song);
+      const shown = $('list').querySelector(`li[data-id="${song.id}"] .cover`);
+      if (shown) shown.replaceWith(cover(song));
     } catch (error) {
       message(`Could not read a cover: ${error.message}`);
     }
   }
   if (missing.length) songChanged();
 }
+
+// --- Android app -----------------------------------------------------------------------
+// Android keeps the list of all music on the phone. This brings the library in line with
+// it: new files are added, moved files are followed. Songs whose file has gone are only
+// hidden, so they get their crossfades back when the file returns.
+let syncing = false;
+async function syncPhone() {
+  await checkFolders();
+  if (locked || syncing) return render();
+  syncing = true;
+  try {
+    const removed = new Set(await db.removed());
+    const names = new Set([...removed].filter((key) => !key.includes('|'))); // from a backup of the web app
+    const links = await db.stored();
+    const known = new Map([...songs.values()].map((s) => [songKey(s), s]));
+    const seen = new Set();
+    let added = 0;
+    for (const { id: media, ...file } of JSON.parse(phone.songs())) {
+      const key = songKey(file);
+      if (removed.has(key) || names.has(file.name) || seen.has(key)) continue; // seen: a second copy
+      seen.add(key);
+      const link = { media, path: [...file.folder.split('/').filter(Boolean), file.name] };
+      const song = known.get(key);
+      if (!song) {
+        const fresh = { ...fromAndroid(file), media };
+        fresh.id = await db.add(fresh, link);
+        songs.set(fresh.id, fresh);
+        if (++added % 50 === 0) message(`Reading your music: ${added} songs…`);
+      } else if (song.gone || song.media !== media || String(links.get(song.id).path) !== String(link.path)) {
+        delete song.gone;
+        song.media = media;
+        await db.link(song, link);
+      }
+    }
+    for (const [key, song] of known) {
+      if (seen.has(key) || song.gone || !songs.has(song.id)) continue;
+      song.gone = true;
+      await db.update(song);
+      if (song.id !== currentId()) queue = removeFromQueue(queue, song.id);
+    }
+    const first = !known.size;
+    if (added) message(first ? `${songCount(added)} found.` : `Found ${added} new ${added === 1 ? 'song' : 'songs'}.`);
+    engine.refresh();
+    render();
+  } catch (error) {
+    message(`Could not read the music on this phone: ${error.message}`);
+  } finally { syncing = false; }
+  await addMissingCovers();
+  analyse();
+  lyrics.run();
+}
+
+// Commands from the lock screen, headphones and Android itself.
+function fromPhone(command, value) {
+  if (command === 'play' && !playing) resume();
+  if (command === 'pause') pause();
+  if (command === 'next') skip();
+  if (command === 'prev') back();
+  if (command === 'seek') seek(value / 1000);
+  if (command === 'access') syncPhone();
+  if (command === 'top' || command === 'bottom') document.documentElement.style.setProperty(`--${command}`, `${value}px`);
+}
+
+// Android's back gesture. False means there is nothing left to go back to in here.
+function phoneBack() {
+  const sheet = document.querySelector('dialog[open]');
+  if (sheet) sheet.close('');
+  else if (!$('player').hidden || !$('goBack').hidden) history.back();
+  else if (view !== 'library') show('library');
+  else return false;
+  return true;
+}
+
+// --- Backup ----------------------------------------------------------------------------
+$('openSettings').onclick = async () => {
+  const removed = phone ? await db.removed() : [];
+  $('removedPart').hidden = !removed.length;
+  $('removedCount').textContent = `${songCount(removed.length)} hidden from the app`;
+  $('settings').showModal();
+};
+$('openMixing').onclick = () => $('mixing').showModal();
+$('bringBack').onclick = async () => {
+  await db.saveRemoved([]);
+  $('settings').close();
+  syncPhone();
+};
+
+$('saveBackup').onclick = async () => {
+  $('settings').close();
+  try {
+    // The web app remembers removed files by name only.
+    const names = new Set([...songs.values()].map((s) => s.name));
+    const removed = phone ? await db.removed()
+      : (await db.folders()).flatMap((f) => f.seen || []).map((path) => path.split('/').pop()).filter((name) => !names.has(name));
+    const settings = { fade: +$('fade').value, even: $('even').checked, match: $('match').checked, findLyrics: $('findLyrics').checked };
+    const text = JSON.stringify(makeBackup([...songs.values()], playlists, settings, [...new Set(removed)]));
+    const name = `Mix backup ${new Date().toISOString().slice(0, 10)}.json`;
+    if (phone) {
+      if (!phone.saveBackup(name, text)) throw new Error('Android did not save the file');
+    } else {
+      const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: name });
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    }
+    message(`Saved as “${name}” in Downloads.`);
+  } catch (error) {
+    message(`Could not save the backup: ${error.message}`);
+  }
+};
+
+$('restore').onchange = async () => {
+  const [file] = $('restore').files;
+  $('settings').close();
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const { changed, lists, missing } = readBackup(data, [...songs.values()]);
+    if (!changed.length) return message('None of the songs in this backup are here. Allow music access first.');
+    if (!await ask({
+      title: 'Restore this backup?',
+      text: `${songCount(changed.length)} and ${lists.length} ${lists.length === 1 ? 'playlist' : 'playlists'} fit this phone. Their crossfades, lyrics and names are replaced by the ones in the backup.${missing ? ` ${songCount(missing)} in the backup are not here.` : ''}`,
+      ok: 'Restore',
+    })) return;
+    for (const song of changed) {
+      Object.assign(songs.get(song.id), song);
+      await db.update(songs.get(song.id));
+    }
+    const back = new Set(lists.map((list) => list.id));
+    playlists = [...playlists.filter((list) => !back.has(list.id)), ...lists];
+    await db.saveLists(playlists);
+    const { fade, even, match, findLyrics } = data.settings || {};
+    if (Number.isFinite(fade)) $('fade').value = fade;
+    for (const [id, on] of Object.entries({ even, match, findLyrics })) if (typeof on === 'boolean') $(id).checked = on;
+    showFade();
+    engine.refade();
+    save();
+    if (phone && Array.isArray(data.removed)) {
+      const keys = data.removed.filter((key) => typeof key === 'string');
+      await db.saveRemoved([...new Set([...await db.removed(), ...keys])]);
+      const hide = new Set(keys);
+      const restored = new Set(changed.map((s) => s.id));
+      await removeSongs([...songs.values()].filter((s) => !restored.has(s.id) && (hide.has(s.name) || hide.has(songKey(s)))).map((s) => s.id));
+    }
+    render();
+    message(`Restored ${songCount(changed.length)} and ${lists.length} ${lists.length === 1 ? 'playlist' : 'playlists'}.`);
+  } catch (error) {
+    message(`Could not restore: ${error instanceof SyntaxError ? 'this is not a backup of this app' : error.message}.`);
+  } finally { $('restore').value = ''; }
+};
 
 // --- Sleep timer ---------------------------------------------------------------------
 // A silent sound that stops after N minutes of audio time. Unlike setTimeout, it is
@@ -1258,7 +1529,23 @@ $('sleep').onchange = () => {
 // --- Wiring --------------------------------------------------------------------------
 $('play').onclick = $('miniPlay').onclick = toggle;
 $('playerMore').onclick = () => menu(songs.get(currentId()));
-$('next').onclick = $('miniNext').onclick = skip;
+$('next').onclick = $('miniNext').onclick = $('upNext').onclick = skip;
+$('shuffleAll').onclick = () => {
+  const ids = library().map((s) => s.id);
+  if (!ids.length) return;
+  queue = ordered({ ids, index: Math.floor(Math.random() * ids.length), original: null }, 'shuffle');
+  jump(queue.index);
+};
+// Swiping the cover skips, too.
+let swipeFrom = null;
+$('stage').onpointerdown = (event) => { swipeFrom = event.clientX; };
+$('stage').onpointerup = (event) => {
+  const moved = event.clientX - swipeFrom;
+  if (swipeFrom === null || Math.abs(moved) < 50) return;
+  swipeFrom = null;
+  if (moved < 0) skip();
+  else jump(queue.index - 1);
+};
 $('prev').onclick = back;
 $('seek').onchange = () => { seek(+$('seek').value); $('seek').blur(); };
 for (const mode of ['shuffle', 'smart']) {
@@ -1328,10 +1615,12 @@ document.addEventListener('visibilitychange', () => {
     message(`Could not open your library: ${error.message}`);
   }
   history.replaceState({ view, opened }, '');
+  if (phone) for (const side of ['top', 'bottom']) fromPhone(side, phone[side]());
   songChanged();
-  if (currentId() !== undefined) engine.preload(currentId());
+  if (currentId() !== undefined && !locked) engine.preload(currentId());
+  if (phone) return syncPhone();
   addMissingCovers().then(analyse);
   findNewSongs();
 })();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && !phone) navigator.serviceWorker.register('sw.js');

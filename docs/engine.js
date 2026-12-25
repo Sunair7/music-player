@@ -5,7 +5,8 @@
 //        advanced() when the next song has taken over, ended() at the end of the queue,
 //        failed(id, error), even() -> whether to level volume,
 //        fade(fromId, toId, seamless) -> wanted crossfade in seconds,
-//        beats(id, duration) -> beat times in the file, empty to switch beat matching off.
+//        beats(id, duration) -> beat times in the file, empty to switch beat matching off,
+//        opening(id) -> Blob with the first part of the file; only in the Android app.
 function createEngine(hooks) {
   let ctx, current, next;
   let outgoing; // the song still fading out
@@ -252,9 +253,49 @@ function createEngine(hooks) {
     current = outgoing = null;
   }
 
+  // In the Android app an <audio> element would take the sound focus away from the app
+  // itself. There the first part of the file is decoded, which is quick, and dressed up
+  // as an element. Pausing stops Web Audio's clock, so play() and pause() do nothing.
+  async function openingOf(id, offset) {
+    const buffer = await context().decodeAudioData(await (await hooks.opening(id)).arrayBuffer());
+    if (offset > buffer.duration - 5) throw new Error('beyond the opening');
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    let at = offset, since, rate = speed;
+    const time = () => Math.min(buffer.duration, at + (since === undefined ? 0 : Math.max(0, ctx.currentTime - since) * rate));
+    return {
+      source,
+      paused: false,
+      duration: NaN,
+      get currentTime() { return time(); },
+      set playbackRate(value) {
+        at = time();
+        since = ctx.currentTime;
+        rate = source.playbackRate.value = value;
+      },
+      begin() {
+        source.playbackRate.value = rate;
+        since = ctx.currentTime + 0.05;
+        source.start(since, at);
+      },
+      play: async () => {},
+      pause() {},
+    };
+  }
+
   // Decoding a whole song takes a second or more. Meanwhile an <audio> element plays
   // it straight from the file, then hands over to the gapless Web Audio version.
   async function quickStart(id, offset, mine) {
+    if (hooks.opening) {
+      const element = await openingOf(id, offset);
+      if (mine !== token) return;
+      const fader = ctx.createGain();
+      element.source.connect(fader).connect(ctx.destination);
+      silence();
+      current = { id, element, fader };
+      element.begin();
+      return;
+    }
     const blob = await hooks.file(id);
     if (mine !== token) return;
     const element = new Audio(URL.createObjectURL(blob));
@@ -276,7 +317,7 @@ function createEngine(hooks) {
     if (ctx.onstatechange) ctx.onstatechange = null;
     track.element.onended = null;
     track.element.pause();
-    URL.revokeObjectURL(track.element.src);
+    if (track.element.src) URL.revokeObjectURL(track.element.src);
     track.fader.disconnect();
   }
 
@@ -365,6 +406,15 @@ function createEngine(hooks) {
       for (const t of [outgoing, current, next]) if (t && t.volume) t.volume.gain.value = hooks.even() ? t.level : 1;
     },
     id: () => current && current.id,
+    // Loudness of the current song in `bars` steps from 0 to 1, or null while it is decoding.
+    shape(bars) {
+      if (!current || !current.song) return null;
+      const { song } = current;
+      if (!song.shape || song.shape.length !== bars) song.shape = loudness(song.buffer.getChannelData(0), song.buffer.sampleRate, song.from, song.length, bars);
+      return song.shape;
+    },
+    // Where in the current song the next one comes in, or null if that is not planned yet.
+    mixAt: () => (current && current.song && next ? positionAt(next.startAt) : null),
     duration() {
       if (!current) return 0;
       if (current.element) return Number.isFinite(current.element.duration) ? current.element.duration : 0;

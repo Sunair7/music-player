@@ -29,7 +29,7 @@ To release an update, commit and push to `main`. The app picks it up the next ti
 
 ## Add your music
 
-- **Choose a folder** (recommended, Chrome 132 or newer): songs play straight from the folder, without a second copy. Keep the files there. Do not use the Downloads folder: Android protects it and the songs can stop playing. Move them into a folder of their own first. If that already happened, move the songs, tap **Choose your music folder again** and pick the new folder. Your playlists stay.
+- **Choose a folder** (recommended, Chrome 132 or newer): songs play straight from the folder, without a second copy. Keep the files there. Chrome can ask for access again each time the app starts; the Android app does not. Do not use the Downloads folder: Android protects it and the songs can stop playing. Move them into a folder of their own first. If that already happened, move the songs, tap **Choose your music folder again** and pick the new folder. Your playlists stay.
 - New songs put into that folder show up by themselves when you open the app. Songs you removed from the app stay away until you choose the folder again.
 - Unwanted sounds in the library? Tap **Select**. The smallest files come first; **Under 1 MB** chooses all of them, and the search also finds folder names. **Remove** takes them out of the app, not off the phone.
 - **Choose files**: the app keeps its own copy. Use it for loose files in Downloads.
@@ -47,6 +47,13 @@ Only the song's title, artist and length are sent, never the music. Switch it of
 2. Tap the small player at the bottom to open the full one. Android's back gesture closes it.
 3. In a playlist, tap **Crossfade** between two songs, set a length and listen to the change.
 4. Lock the screen and check that songs keep changing.
+
+## Android app
+
+`android/` turns the same pages into an Android app (Android 13 or newer). It finds the music on the phone by itself, asks for access once and plays with the screen off. Chrome does not keep folder access for web apps after a restart, so this is the better choice on a phone.
+
+- Build: open `android/` in Android Studio, or run `gradle assembleRelease` there. To sign it, put a key and a `key.properties` file (`file`, `alias`, `password`) into `android/`. Both stay out of git.
+- Move from the web app: **Settings** > **Save a backup** in the web app, then **Settings** > **Restore** in the Android app. The backup holds playlists, crossfades and lyrics, not the music.
 
 ## Developer check
 

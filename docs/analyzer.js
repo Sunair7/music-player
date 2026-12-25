@@ -5,7 +5,7 @@ const ANALYSIS_VERSION = 1; // raise it to analyse every song again
 // that cannot be decoded at all.
 function createAnalyzer({ songs, progress, done, broken, available }) {
   let running = false;
-  const missing = new Set(); // files that could not be opened; tried again next time
+  const missing = new Set(); // files that could not be opened; tried again in the next run
 
   async function samplesOf(id) {
     // An offline context resamples while decoding: much less memory than full quality.
@@ -22,7 +22,7 @@ function createAnalyzer({ songs, progress, done, broken, available }) {
   function inWorker(worker, samples) {
     return new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data));
-      worker.onerror = () => reject(new Error('the analysis stopped'));
+      worker.onerror = () => reject(Object.assign(new Error('the analysis stopped'), { stopped: true }));
       worker.postMessage({ samples, rate: 11025 }, [samples.buffer]);
     });
   }
@@ -34,12 +34,11 @@ function createAnalyzer({ songs, progress, done, broken, available }) {
   return async function run() {
     if (running) return;
     running = true;
+    missing.clear();
     const worker = new Worker('worker.js');
-    let count = 0;
+    let count = 0, worked = false;
     for (let list = waiting(); list.length; list = waiting()) {
       const song = list[0];
-      progress(`Analysing songs: ${count + 1} of ${count + list.length}…`);
-      count++;
       let result;
       try {
         await db.file(song.id);
@@ -47,10 +46,19 @@ function createAnalyzer({ songs, progress, done, broken, available }) {
         missing.add(song.id);
         continue;
       }
+      // Counts finished songs too, so it goes on where it stopped last time.
+      progress(`Analysing songs: ${songs.size - list.length - missing.size + 1} of ${songs.size}…`);
+      count++;
       try {
         const samples = await samplesOf(song.id);
         result = await inWorker(worker, samples);
+        worked = true;
       } catch (error) {
+        if (error.stopped && !worked) { // the analysis itself does not start: not this song's fault
+          count = 0;
+          progress('Could not analyse songs. The app tries again next time.');
+          break;
+        }
         if (error.name === 'EncodingError' && songs.has(song.id)) {
           await broken(song);
           if (!songs.has(song.id)) continue;

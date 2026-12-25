@@ -33,6 +33,7 @@ function createLyrics(songs, hooks) {
   }
 
   async function lengthOf(song) {
+    if (song.length) return song.length; // the Android app knows it already
     const url = URL.createObjectURL(await db.file(song.id));
     try {
       return await new Promise((resolve, reject) => {

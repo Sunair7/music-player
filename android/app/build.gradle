@@ -1,0 +1,36 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'player.mix'
+    compileSdk 36
+    buildToolsVersion '36.1.0'
+    defaultConfig {
+        applicationId 'player.mix'
+        minSdk 33
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+    // Android only accepts an update signed with the same key. key.properties and the key
+    // stay out of git; without them the build works but gives an unsigned app.
+    def key = new Properties()
+    def keyFile = rootProject.file('key.properties')
+    if (keyFile.exists()) {
+        keyFile.withInputStream { key.load(it) }
+        signingConfigs {
+            own {
+                storeFile rootProject.file(key.file)
+                storePassword key.password
+                keyAlias key.alias
+                keyPassword key.password
+            }
+        }
+        buildTypes.release.signingConfig signingConfigs.own
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // The app shows the same pages as the web app.
+    sourceSets.main.assets.srcDirs = ['../../docs']
+}

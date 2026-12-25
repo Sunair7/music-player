@@ -12,3 +12,12 @@ PROMPT.md
 PROGRESS.md
 .claude/
 .impeccable/
+
+# Android build results and keys.
+.gradle/
+android/**/build/
+android/local.properties
+*.apk
+*.jks
+android/key.properties
+*.keystore

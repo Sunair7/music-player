@@ -223,6 +223,102 @@ function pickLyrics(records, length, sure) {
   };
 }
 
+// Loudest sample in each of `bars` equal parts, from 0 to 1. Looks at a few hundred
+// samples per bar, which is plenty for a picture.
+function loudness(samples, rate, from, length, bars) {
+  const first = Math.floor(from * rate), size = (length * rate) / bars;
+  const stride = Math.max(1, Math.floor(size / 400));
+  const shape = Array.from({ length: bars }, (_, bar) => {
+    let top = 0;
+    const end = Math.min(samples.length, first + Math.floor((bar + 1) * size));
+    for (let i = first + Math.floor(bar * size); i < end; i += stride) top = Math.max(top, Math.abs(samples[i]));
+    return top;
+  });
+  const most = Math.max(...shape) || 1;
+  return shape.map((x) => x / most);
+}
+
+// The main colour of a picture as {hue, tint} in OKLCH, from its RGBA pixels. Counts how
+// much colour there is per direction, so a small bright area beats a large grey one.
+function mainColour(pixels) {
+  const linear = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const bins = Array.from({ length: 12 }, () => ({ a: 0, b: 0, sum: 0 }));
+  for (let i = 0; i < pixels.length; i += 4) {
+    const [r, g, b] = [linear(pixels[i]), linear(pixels[i + 1]), linear(pixels[i + 2])];
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    const x = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+    const y = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+    const colour = Math.hypot(x, y);
+    const bin = bins[Math.floor(((Math.atan2(y, x) / Math.PI + 1) / 2) * 12) % 12];
+    bin.a += x * colour; bin.b += y * colour; bin.sum += colour;
+  }
+  const best = bins.reduce((one, other) => (other.sum > one.sum ? other : one));
+  const share = best.sum / (pixels.length / 4); // mean colourfulness; a grey picture has about 0
+  return { hue: (Math.atan2(best.b, best.a) * 180 / Math.PI + 360) % 360, tint: Math.min(0.11, share * 4) };
+}
+
+// --- Backup ------------------------------------------------------------------------------
+// Everything the user made, without the music. Songs are recognised by file name and size,
+// so a backup fits any copy of the app that has the same files.
+const songKey = (song) => `${song.name}|${song.size}`;
+
+function makeBackup(songs, lists, settings, removed) {
+  return {
+    app: 'mix', version: 1, settings, removed,
+    songs: songs.map(({ id, name, size, title, artist, album, fade, into, manual, analysis, lyrics }) => (
+      { id, name, size, title, artist, album, fade, into, manual, analysis, lyrics })),
+    lists,
+  };
+}
+
+// Fits a backup to the songs that are here. Returns {changed: songs with their restored
+// details, lists, missing: number of songs that are not here}. Throws if it is no backup.
+function readBackup(data, songs) {
+  if (!data || data.app !== 'mix' || !Array.isArray(data.songs) || !Array.isArray(data.lists)) throw new Error('this is not a backup of this app');
+  if (data.version !== 1) throw new Error('it was made by a newer version of the app');
+  const here = new Map(songs.map((s) => [songKey(s), s]));
+  const ids = new Map(); // id in the backup -> id here
+  for (const old of data.songs) if (here.has(songKey(old))) ids.set(old.id, here.get(songKey(old)).id);
+  const length = (x) => (Number.isFinite(x) ? Math.min(12, Math.max(0, x)) : undefined);
+  const changed = [];
+  for (const old of data.songs) {
+    const song = here.get(songKey(old));
+    if (!song) continue;
+    const next = { ...song };
+    for (const name of ['title', 'artist', 'album']) if (typeof old[name] === 'string') next[name] = old[name];
+    for (const name of ['manual', 'analysis', 'lyrics']) if (old[name] && typeof old[name] === 'object') next[name] = old[name];
+    if (length(old.fade) !== undefined) next.fade = length(old.fade);
+    if (ids.has(old.into)) next.into = ids.get(old.into);
+    changed.push(next);
+  }
+  const lists = data.lists.map((list) => {
+    const fades = {};
+    for (const [pair, fade] of Object.entries(list.fades || {})) {
+      const [a, b] = pair.split('>').map((id) => ids.get(Number(id)));
+      if (a !== undefined && b !== undefined && length(fade) !== undefined) fades[pairKey(a, b)] = length(fade);
+    }
+    return { id: Number(list.id), name: String(list.name), ids: (list.ids || []).filter((id) => ids.has(id)).map((id) => ids.get(id)), fades };
+  });
+  return { changed, lists, missing: data.songs.length - ids.size };
+}
+
+// What Android knows about a file, in the app's own form. For files without tags Android
+// makes up a title (the file name) and an album (the folder).
+function fromAndroid({ name, title, artist, album, folder, size, track, length }) {
+  const plain = !title || title === name.replace(/\.[^.]+$/, '');
+  const known = artist && artist !== '<unknown>' ? artist : '';
+  const named = splitName(name);
+  const path = folder.split('/').filter(Boolean);
+  return {
+    name, size, length, track: track % 1000 || 0, linked: true,
+    title: plain ? named.title : title,
+    artist: known || (plain ? named.artist : ''),
+    album: album && album !== '<unknown>' && album !== path[path.length - 1] ? album : '',
+  };
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { parseLyrics, lineAt, pickLyrics, splitName, pairKey, listFade, linkedPairs, removeFromList, loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue };
+  module.exports = { songKey, makeBackup, readBackup, fromAndroid, mainColour, loudness, parseLyrics, lineAt, pickLyrics, splitName, pairKey, listFade, linkedPairs, removeFromList, loudEdges, fadeCurve, transition, isAlbumPair, fadeBetween, trimBounds, levelGain, readTags, shuffled, setOrder, enqueue, moveInQueue, removeFromQueue };
 }

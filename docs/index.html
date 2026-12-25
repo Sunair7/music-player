@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#14151a">
+<meta name="theme-color" content="#15161b">
 <title>Music</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -25,6 +25,9 @@
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
   <symbol id="i-drag" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
+  <symbol id="i-lyrics" viewBox="0 0 24 24"><path d="M4 6h16M4 11h11M4 16h14M4 21h7"/></symbol>
+  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M6 4v5M6 15v5M12 4v9M12 19v1M18 4v2M18 12v8"/><circle cx="6" cy="12" r="2.500"/><circle cx="12" cy="16" r="2.500"/><circle cx="18" cy="9" r="2.500"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.700"/><circle cx="8" cy="17" r="2.700"/></symbol>
   <symbol id="i-mix" viewBox="0 0 24 24"><path d="M3 7c9 0 9 10 18 10M3 17c9 0 9-10 18-10"/></symbol>
 </svg>
 
@@ -36,21 +39,23 @@
         <h1 id="heading">Library</h1>
         <small id="summary" role="status"></small>
       </div>
-      <button id="select" class="quiet">Select</button>
-      <button id="add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Add songs</button>
+      <button id="select" class="quiet wide">Select</button>
+      <button id="add" class="quiet" aria-label="Add songs"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      <button id="openSettings" class="quiet" aria-label="Settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></button>
       <button id="newList"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> New playlist</button>
       <button id="saveQueue">Save as playlist</button>
       <button id="pickDone" class="primary">Done</button>
       <button id="removeChosen" class="primary" hidden>Remove</button>
     </div>
     <input type="search" id="search" placeholder="Search songs, artists, albums" aria-label="Search">
+    <button id="shuffleAll"><svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg> Shuffle all</button>
     <div id="selectTools" class="row" hidden>
       <button id="chooseSmall">Under 1 MB</button>
       <button id="chooseShown">All shown</button>
     </div>
     <div id="listTools" class="row" hidden>
       <button id="playList" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg> Play</button>
-      <button id="pickSongs">Add songs</button>
+      <button id="pickSongs" aria-label="Add songs">Add</button>
       <button id="renameList">Rename</button>
       <button id="deleteList">Delete</button>
     </div>
@@ -83,61 +88,89 @@
 </div>
 
 <section id="player" aria-label="Now playing" hidden>
-  <div class="row">
+  <div class="row top">
     <button id="closePlayer" class="quiet" aria-label="Close the player"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
-    <small id="from" class="grow"></small>
+    <div id="from" class="grow"></div>
     <button id="playerMore" class="quiet" aria-label="More for this song"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
   </div>
-  <div id="art"></div>
+
+  <div id="stage">
+    <div id="art"></div>
+    <button id="upNext" class="quiet" aria-label="Skip to the next song"></button>
+  </div>
   <div id="lyrics" hidden>
     <div id="lyricsLines" tabindex="0" role="region" aria-label="Lyrics"></div>
-    <div class="row">
+    <div id="lyricsHelp" class="row">
       <button id="lyricsAgain">Search again</button>
       <a id="genius" class="button" target="_blank" rel="noopener noreferrer">Look on Genius</a>
     </div>
   </div>
-  <div class="row">
-    <div class="grow"><h2 id="title"></h2><p id="artist"></p></div>
-    <button id="lyricsOpen" aria-pressed="false">Lyrics</button>
+
+  <div id="names"><h2 id="title"></h2><p id="artist"></p></div>
+  <div id="wave">
+    <canvas id="shape" aria-hidden="true"></canvas>
+    <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Position">
   </div>
-  <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Position">
-  <div class="row times"><progress class="loadingBar" aria-hidden="true" hidden></progress><span id="time">0:00</span><span id="loading" role="status" hidden>Loading song…</span><span id="duration"></span></div>
+  <div class="row times"><span id="time">0:00</span><span id="loading" role="status" hidden>Loading song…</span><span id="duration"></span></div>
   <div class="row transport">
     <button id="prev" class="quiet" aria-label="Previous"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
     <button id="play" class="primary" aria-label="Play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
     <button id="next" class="quiet" aria-label="Next"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
   </div>
-  <div class="row halves">
-    <button id="shuffle" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg> Shuffle</button>
-    <button id="smart" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-smart"/></svg> Smart order</button>
+  <div id="nextRow" class="row">
+    <div class="grow"><small id="nextWhen"></small><b id="nextTitle"></b></div>
+    <button id="mix" aria-label="Mix into the next song now"><svg class="icon" aria-hidden="true"><use href="#i-mix"/></svg> Mix now</button>
   </div>
-  <button id="mix"><svg class="icon" aria-hidden="true"><use href="#i-mix"/></svg> <span id="mixText">Mix into the next song now</span></button>
-
-  <h3>Mixing</h3>
-  <label class="slider"><span>Crossfade</span><output id="fadeText">6 s</output>
-    <input type="range" id="fade" min="0" max="12" step="0.1" value="6"></label>
-  <label class="setting"><span>Match beats<small>Lines up the drums during longer crossfades</small></span>
-    <input type="checkbox" role="switch" id="match" checked></label>
-  <label class="slider"><span>Speed</span><output id="speedText">100%</output>
-    <input type="range" id="speed" min="92" max="108" step="1" value="100"></label>
-  <button id="speedReset" hidden>Back to normal speed</button>
-
-  <h3>Listening</h3>
-  <label class="setting"><span>Even volume<small>Makes loud and quiet songs similar</small></span>
-    <input type="checkbox" role="switch" id="even" checked></label>
-  <label class="setting"><span>Find lyrics<small>Sends song names, artists and lengths to lrclib.net</small></span>
-    <input type="checkbox" role="switch" id="findLyrics" checked></label>
-  <label class="setting"><span>Sleep timer<small>Pauses the music by itself</small></span>
-    <select id="sleep">
-      <option value="0">Off</option>
-      <option value="15">15 min</option>
-      <option value="30">30 min</option>
-      <option value="60">60 min</option>
-      <option value="120">2 hours</option>
-    </select></label>
+  <div class="tools">
+    <button id="lyricsOpen"><svg class="icon" aria-hidden="true"><use href="#i-lyrics"/></svg> Lyrics</button>
+    <button id="shuffle" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg> Shuffle</button>
+    <button id="smart" aria-pressed="false" aria-label="Smart order"><svg class="icon" aria-hidden="true"><use href="#i-smart"/></svg> Smart</button>
+    <button id="openMixing"><svg class="icon" aria-hidden="true"><use href="#i-tune"/></svg> Mixing</button>
+  </div>
 </section>
 
 <p id="message" role="status"></p>
+
+<dialog id="mixing">
+  <form method="dialog">
+    <h2>Mixing</h2>
+    <label class="slider"><span>Crossfade</span><output id="fadeText">6 s</output>
+      <input type="range" id="fade" min="0" max="12" step="0.1" value="6"></label>
+    <label class="slider"><span>Speed</span><output id="speedText">100%</output>
+      <input type="range" id="speed" min="92" max="108" step="1" value="100"></label>
+    <button type="button" id="speedReset" hidden>Back to normal speed</button>
+    <label class="setting"><span>Match beats<small>Lines up the drums during longer crossfades</small></span>
+      <input type="checkbox" role="switch" id="match" checked></label>
+    <label class="setting"><span>Even volume<small>Makes loud and quiet songs similar</small></span>
+      <input type="checkbox" role="switch" id="even" checked></label>
+    <label class="setting"><span>Sleep timer<small>Pauses the music by itself</small></span>
+      <select id="sleep">
+        <option value="0">Off</option>
+        <option value="15">15 min</option>
+        <option value="30">30 min</option>
+        <option value="60">60 min</option>
+        <option value="120">2 hours</option>
+      </select></label>
+    <button value="">Done</button>
+  </form>
+</dialog>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h2>Settings</h2>
+    <label class="setting"><span>Find lyrics<small>Sends song names, artists and lengths to lrclib.net</small></span>
+      <input type="checkbox" role="switch" id="findLyrics" checked></label>
+    <h3>Backup</h3>
+    <small>Keeps your playlists, crossfades and lyrics in one file. The music itself is not in it.</small>
+    <div class="row halves">
+      <button type="button" id="saveBackup">Save a backup</button>
+      <label class="button">Restore<input type="file" id="restore" accept=".json,application/json"></label>
+    </div>
+    <div id="removedPart" class="setting" hidden><span>Removed songs<small id="removedCount"></small></span>
+      <button type="button" id="bringBack">Bring back</button></div>
+    <button value="">Done</button>
+  </form>
+</dialog>
 
 <dialog id="addDialog">
   <form method="dialog">
@@ -169,6 +202,8 @@
     <button value="last">Add to end of queue</button>
     <button value="fade" id="menuFade">Crossfade after this song</button>
     <button value="tempo">Tempo and key</button>
+    <button value="words" id="menuWords">Search lyrics again</button>
+    <button value="genius" id="menuGenius">Look on Genius</button>
     <button value="unlist" id="unlist">Remove from playlist</button>
     <button value="remove" class="danger">Remove from app</button>
     <button value="">Cancel</button>

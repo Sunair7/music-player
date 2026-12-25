@@ -216,4 +216,29 @@ assert.deepStrictEqual(pickLyrics([record(100, null, null, true), record(140, 'w
 assert.deepStrictEqual(pickLyrics([record(100, null, null, true)], 100, true), { instrumental: true });
 assert.strictEqual(pickLyrics([], 100, true), null);
 
+// Backup: found again by name and size although the ids differ; missing songs drop out.
+const { makeBackup, readBackup, fromAndroid, mainColour, loudness } = require('../docs/lib.js');
+const old = [{ id: 1, name: 'a.mp3', size: 5, title: 'A', artist: 'X', album: '', fade: 2, into: 2 },
+  { id: 2, name: 'b.mp3', size: 6, title: 'B', artist: '', album: '', lyrics: { plain: 'w', synced: '' } },
+  { id: 3, name: 'c.mp3', size: 7, title: 'C', artist: '', album: '' }];
+const saved = JSON.parse(JSON.stringify(makeBackup(old, [{ id: 9, name: 'L', ids: [1, 3, 2], fades: { '1>2': 0.5, '3>2': 1, '2>1': 99 } }], {}, [])));
+const back = readBackup(saved, [{ id: 20, name: 'b.mp3', size: 6, title: 'b', media: 8 }, { id: 10, name: 'a.mp3', size: 5, title: 'a' }]);
+assert.deepStrictEqual(back.lists, [{ id: 9, name: 'L', ids: [10, 20], fades: { '10>20': 0.5, '20>10': 12 } }]);
+assert.strictEqual(back.missing, 1);
+assert.deepStrictEqual([back.changed[0].id, back.changed[0].into, back.changed[0].fade, back.changed[1].media, back.changed[1].lyrics.plain], [10, 20, 2, 8, 'w']);
+assert.throws(() => readBackup({ songs: [] }, []));
+
+// Android's made-up titles, artists and albums are not real tags.
+const file = { name: 'The Weeknd - Open Hearts (Audio).mp3', title: 'The Weeknd - Open Hearts (Audio)', artist: '<unknown>', album: 'My music', folder: 'Music/My music/', size: 1, track: 0, length: 3 };
+const plainSong = fromAndroid(file);
+assert.deepStrictEqual([plainSong.title, plainSong.artist, plainSong.album], ['Open Hearts', 'The Weeknd', '']);
+const tagged = fromAndroid({ ...file, title: 'T', artist: 'Y', album: 'Z', track: 1003 });
+assert.deepStrictEqual([tagged.title, tagged.artist, tagged.album, tagged.track], ['T', 'Y', 'Z', 3]);
+
+// Colours: red is about 29 degrees in OKLCH, grey has no colour.
+const red = mainColour([255, 0, 0, 255, 128, 128, 128, 255]);
+assert(Math.abs(red.hue - 29) < 2 && red.tint > 0.1);
+assert(mainColour([128, 128, 128, 255]).tint < 0.001);
+assert.deepStrictEqual(loudness(new Float32Array([9, 0.5, -0.5, 1, 1]), 1, 1, 4, 2), [0.5, 1]);
+
 console.log('all checks passed');
