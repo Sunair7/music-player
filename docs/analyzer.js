@@ -1,7 +1,8 @@
 // Analyses one song after another in the background and saves each result.
 const ANALYSIS_VERSION = 1; // raise it to analyse every song again
 
-function createAnalyzer({ songs, progress, done }) {
+// broken(song) is called for a file that cannot be decoded at all.
+function createAnalyzer({ songs, progress, done, broken }) {
   let running = false;
 
   async function samplesOf(id) {
@@ -35,13 +36,18 @@ function createAnalyzer({ songs, progress, done }) {
     for (let list = waiting(); list.length; list = waiting()) {
       const song = list[0];
       progress(`Analysing songs: ${count + 1} of ${count + list.length}…`);
+      count++;
       let result;
       try {
-        result = await inWorker(worker, await samplesOf(song.id));
-      } catch {
+        const samples = await samplesOf(song.id);
+        result = await inWorker(worker, samples);
+      } catch (error) {
+        if (error.name === 'EncodingError' && songs.has(song.id)) {
+          await broken(song);
+          if (!songs.has(song.id)) continue;
+        }
         result = { bpm: 0, beats: [], key: null, failed: true };
       }
-      count++;
       song.analysis = { ...result, version: ANALYSIS_VERSION };
       if (!songs.has(song.id)) continue; // removed meanwhile
       try {

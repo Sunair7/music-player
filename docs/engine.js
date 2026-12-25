@@ -14,6 +14,7 @@ function createEngine(hooks) {
   // Each takes tens of MB of memory, so only three are kept.
   const cache = new Map();
   const loading = new Map(); // decodes in progress, so a song is never decoded twice
+  let speed = 1; // of every song; like on a turntable, the pitch moves along
   const BASS_CUT = -30; // dB, while the other song's bass plays
   let stretcher; // worker that changes the speed of a song's opening
   const HANDOVER = 0.04; // seconds of overlap when the quick player hands over
@@ -59,25 +60,41 @@ function createEngine(hooks) {
     });
   }
 
+  // When the current song plays at its own steady tempo again after its own transition.
+  const settled = () => current.startAt + (current.head ? current.head.length : current.fadeIn);
+
+  // Where the current song is at a time on the clock, in seconds from its trimmed start.
+  function positionAt(time) {
+    const played = Math.max(0, time - current.startAt);
+    const { head } = current;
+    if (head && played < head.length) return (played / head.length) * head.used;
+    const at = head ? head.used + (played - head.length) * speed : current.offset + played * speed;
+    return Math.min(at, current.song.length);
+  }
+
   // A beat-matched version of the `plain` crossfade, or null if the songs do not suit it.
-  async function matchBeats(id, song, plain) {
-    const { buffer, from, length } = current.song;
-    const free = current.startAt + (current.head ? current.head.length : current.fadeIn);
+  // The current song is gone at `end`, which is its last sound unless mixed out early.
+  async function matchBeats(id, song, plain, end = current.end) {
+    const { buffer, from } = current.song;
+    // Plan in seconds of music, which pass faster than the clock if the speed is up.
+    const now = ctx.currentTime;
+    const toMusic = (time) => now + (time - now) * speed;
+    const toClock = (time) => now + (time - now) / speed;
     const plan = planMix(
-      { beats: hooks.beats(current.id, buffer.duration), fileEnd: from + length, end: current.end },
+      { beats: hooks.beats(current.id, buffer.duration), fileEnd: from + positionAt(end), end: toMusic(end) },
       { beats: hooks.beats(id, song.buffer.duration), from: song.from, length: song.length },
-      plain, Math.max(free, ctx.currentTime + 0.1),
+      { startAt: toMusic(plain.startAt), fade: plain.fade * speed }, toMusic(Math.max(settled(), now + 0.1)),
     );
     if (!plan) return null;
-    const end = plan.startAt + plan.fade;
-    plan.startAt = Math.round(plan.startAt * ctx.sampleRate) / ctx.sampleRate; // no seam between the parts
+    plan.startAt = Math.round(toClock(plan.startAt) * ctx.sampleRate) / ctx.sampleRate; // no seam between the parts
     plan.fade = end - plan.startAt;
+    plan.swapAt = toClock(plan.swapAt);
     if (Math.abs(plan.ratio - 1) < 0.0005) return plan;
-    const made = await stretch(song, plan.ratio, plan.fade);
+    const made = await stretch(song, plan.ratio, plan.fade * speed);
     if (!made) return null;
     const head = ctx.createBuffer(made.channels.length, made.channels[0].length, song.buffer.sampleRate);
     made.channels.forEach((c, i) => head.copyToChannel(c, i));
-    plan.head = { buffer: head, length: head.duration, used: made.used / song.buffer.sampleRate };
+    plan.head = { buffer: head, length: head.duration / speed, used: made.used / song.buffer.sampleRate };
     return plan;
   }
 
@@ -101,6 +118,7 @@ function createEngine(hooks) {
     bass.type = 'lowshelf';
     bass.frequency.value = 200;
     source.buffer = song.buffer;
+    source.playbackRate.value = speed;
     volume.gain.value = hooks.even() ? level : 1;
     if (fadeIn) fader.gain.setValueCurveAtTime(fadeCurve(true), startAt, fadeIn);
     source.connect(volume).connect(bass).connect(fader).connect(ctx.destination);
@@ -110,11 +128,12 @@ function createEngine(hooks) {
     if (head) {
       track.opening = ctx.createBufferSource();
       track.opening.buffer = head.buffer;
+      track.opening.playbackRate.value = speed;
       track.opening.connect(volume);
       track.opening.start(startAt);
     }
     source.start(startAt + wait, song.from + skip, song.length - skip);
-    track.end = startAt + wait + song.length - skip;
+    track.end = startAt + wait + (song.length - skip) / speed;
     return track;
   }
 
@@ -153,21 +172,55 @@ function createEngine(hooks) {
       const wanted = hooks.fade(current.id, id, seamless);
       const mix = await matchBeats(id, song, transition(current, ctx.currentTime, wanted, song.length));
       if (mine !== nextToken) return;
-      // Preparing the mix may have taken too long; then fade as usual.
-      const matched = mix && mix.startAt > ctx.currentTime + 0.02;
-      const { startAt, fade } = matched ? mix : transition(current, ctx.currentTime, wanted, song.length);
-      if (fade) current.fader.gain.setValueCurveAtTime(fadeCurve(false), startAt, fade);
-      next = schedule(id, song, startAt, 0, level, fade, matched ? mix.head : undefined);
-      if (matched) swapBass(mix);
-      // A silent sound that ends when the next song starts, to tell the screen.
-      next.marker = ctx.createConstantSource();
-      next.marker.offset.value = 0;
-      next.marker.connect(ctx.destination);
-      next.marker.onended = takeOver;
-      next.marker.start();
-      next.marker.stop(startAt);
+      startNext(id, song, level, mix, () => transition(current, ctx.currentTime, wanted, song.length));
     } catch (error) {
       if (mine === nextToken) hooks.failed(id, error);
+    }
+  }
+
+  // Schedules the next song with the matched mix, or with plain() if there is none.
+  function startNext(id, song, level, mix, plain) {
+    // Preparing the mix may have taken too long; then fade as usual.
+    const matched = mix && mix.startAt > ctx.currentTime + 0.02;
+    const { startAt, fade } = matched ? mix : plain();
+    if (fade) current.fader.gain.setValueCurveAtTime(fadeCurve(false), startAt, fade);
+    next = schedule(id, song, startAt, 0, level, fade, matched ? mix.head : undefined);
+    if (matched) swapBass(mix);
+    // A silent sound that ends when the next song starts, to tell the screen.
+    next.marker = ctx.createConstantSource();
+    next.marker.offset.value = 0;
+    next.marker.connect(ctx.destination);
+    next.marker.onended = takeOver;
+    next.marker.start();
+    next.marker.stop(startAt);
+  }
+
+  // Fades into the next song right away instead of at the end of this one. The faded-out
+  // song keeps running silently until the transition after this one. False if the current
+  // song is not decoded yet.
+  async function mixNow(length) {
+    const id = hooks.nextId();
+    if (id === undefined || !current || current.element) return false;
+    cancelNext();
+    const mine = nextToken;
+    try {
+      const song = await load(id);
+      if (mine !== nextToken) return true; // something else was chosen meanwhile
+      const plain = () => {
+        const startAt = Math.max(ctx.currentTime + 0.1, current.startAt + current.fadeIn);
+        return { startAt, fade: Math.max(0, Math.min(length, current.end - startAt, song.length / 2)) };
+      };
+      // Matching needs a moment to prepare. If that takes too long, fade without it.
+      const startAt = Math.max(ctx.currentTime + 1.5, settled());
+      const { fade } = plain();
+      const inTime = startAt < ctx.currentTime + 4 && startAt + fade <= current.end;
+      const mix = inTime ? await matchBeats(id, song, { startAt, fade }, startAt + fade) : null;
+      if (mine !== nextToken) return true; // something else was chosen meanwhile
+      startNext(id, song, song.level, mix, plain);
+      return true;
+    } catch (error) {
+      if (mine === nextToken) hooks.failed(id, error);
+      return true;
     }
   }
 
@@ -205,6 +258,8 @@ function createEngine(hooks) {
     const blob = await hooks.file(id);
     if (mine !== token) return;
     const element = new Audio(URL.createObjectURL(blob));
+    element.preservesPitch = false; // like the Web Audio version that follows
+    element.defaultPlaybackRate = element.playbackRate = speed;
     const fader = context().createGain();
     ctx.createMediaElementSource(element).connect(fader).connect(ctx.destination);
     const track = { id, element, fader };
@@ -228,7 +283,7 @@ function createEngine(hooks) {
   function handOver(id, song, quick) {
     const startAt = ctx.currentTime + 0.05;
     const running = ctx.state === 'running' && !quick.element.paused;
-    const at = quick.element.currentTime + (running ? startAt - ctx.currentTime : 0) - song.from;
+    const at = quick.element.currentTime + (running ? (startAt - ctx.currentTime) * speed : 0) - song.from;
     current = schedule(id, song, startAt, Math.min(Math.max(at, 0), song.length - 0.01), song.level, 0);
     current.fadeIn = HANDOVER;
     current.fader.gain.setValueAtTime(0, startAt);
@@ -289,6 +344,23 @@ function createEngine(hooks) {
     },
     // Call after the crossfade length, beat matching or a song's tempo changes.
     refade() { if (current) prepareNext(); },
+    mixNow,
+    // 1 is normal speed.
+    setSpeed(value) {
+      if (current && current.element) current.element.playbackRate = value;
+      if (!current || current.element) { speed = value; return; }
+      const now = ctx.currentTime;
+      const at = positionAt(now);
+      if (now < settled()) { // in the middle of a transition: start afresh from here
+        speed = value;
+        this.play(current.id, at);
+        return;
+      }
+      speed = value;
+      Object.assign(current, { startAt: now, offset: at, fadeIn: 0, head: undefined, end: now + (current.song.length - at) / speed });
+      current.source.playbackRate.setValueAtTime(speed, now);
+      prepareNext();
+    },
     relevel() {
       for (const t of [outgoing, current, next]) if (t && t.volume) t.volume.gain.value = hooks.even() ? t.level : 1;
     },
@@ -306,10 +378,7 @@ function createEngine(hooks) {
     position() {
       if (!current) return 0;
       if (current.element) return current.element.currentTime;
-      const played = Math.max(0, ctx.currentTime - current.startAt);
-      const { head } = current;
-      if (head && played < head.length) return (played / head.length) * head.used;
-      return Math.min(played + (head ? head.used - head.length : current.offset), current.song.length);
+      return positionAt(ctx.currentTime);
     },
   };
 }

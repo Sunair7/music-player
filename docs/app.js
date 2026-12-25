@@ -130,7 +130,7 @@ async function seek(seconds) {
 function lockScreenPosition() {
   const duration = engine.duration();
   if (!('mediaSession' in navigator) || !duration) return;
-  navigator.mediaSession.setPositionState({ duration, position: engine.position() });
+  navigator.mediaSession.setPositionState({ duration, position: engine.position(), playbackRate: +$('speed').value / 100 });
 }
 
 if ('mediaSession' in navigator) {
@@ -224,6 +224,10 @@ const analyse = createAnalyzer({
   done: (song) => {
     const detail = $('list').querySelector(`li[data-id="${song.id}"] small`);
     if (detail) detail.textContent = detailText(song);
+  },
+  async broken(song) {
+    await removeSong(song);
+    reportBroken([song.title]);
   },
 });
 
@@ -579,6 +583,19 @@ function changeQueue(changed) {
   save();
 }
 
+async function removeSong(song) {
+  if (song.id === currentId()) { pause(); engine.stop(); resumeAt = 0; }
+  queue = removeFromQueue(queue, song.id);
+  playlists = playlists.map((one) => removeFromList(one, song.id));
+  saveLists();
+  songs.delete(song.id); // first, so the analysis cannot save it again
+  await db.remove(song.id);
+  URL.revokeObjectURL(covers.get(song.id));
+  covers.delete(song.id);
+  engine.refresh();
+  songChanged();
+}
+
 function menu(song) {
   const list = view === 'list' ? playlist(opened) : null;
   $('menuTitle').textContent = song.title;
@@ -601,17 +618,7 @@ function menu(song) {
     }
     if (choice === 'next' || choice === 'last') changeQueue(enqueue(queue, song.id, choice === 'next'));
     if (choice === 'remove' && confirm(`Remove "${song.title}" from this app? The file on your phone stays.`)) {
-      const wasCurrent = song.id === currentId();
-      if (wasCurrent) { pause(); engine.stop(); resumeAt = 0; }
-      queue = removeFromQueue(queue, song.id);
-      playlists = playlists.map((one) => removeFromList(one, song.id));
-      saveLists();
-      songs.delete(song.id); // first, so the analysis cannot save it again
-      await db.remove(song.id);
-      URL.revokeObjectURL(covers.get(song.id));
-      covers.delete(song.id);
-      engine.refresh();
-      songChanged();
+      await removeSong(song);
     }
   };
   $('menu').showModal();
@@ -658,8 +665,39 @@ async function details(file) {
   };
 }
 
-$('import').onchange = async () => {
-  const files = [...$('import').files];
+const AUDIO = /\.(mp3|m4a|aac|flac|wav|ogg|opus)$/i;
+
+// A quick look at the start of the file. Damage further on is found by the analysis,
+// which decodes the whole file.
+async function opens(file) {
+  if (!file.size) return false;
+  const probe = new Audio();
+  const url = URL.createObjectURL(file);
+  try {
+    return await new Promise((resolve) => {
+      probe.preload = 'metadata';
+      probe.onloadedmetadata = () => resolve(probe.duration > 0);
+      probe.onerror = () => resolve(false);
+      setTimeout(() => resolve(true), 10000); // undecided: leave it to the analysis
+      probe.src = url;
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+let brokenNames = [];
+function reportBroken(names) {
+  brokenNames.push(...names);
+  $('broken').textContent = brokenNames.length ? `Left out because they are broken: ${brokenNames.join(', ')}` : '';
+}
+
+$('add').onclick = () => $('addDialog').showModal();
+
+async function importFiles(files) {
+  brokenNames = [];
+  reportBroken([]);
+  if (!files.length) return message('No songs in that folder.');
   // Asks Android not to delete the library when space runs low.
   if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
   const have = new Set([...songs.values()].map((s) => `${s.name}|${s.size}`));
@@ -668,6 +706,7 @@ $('import').onchange = async () => {
     message(`Importing ${i + 1} of ${files.length}…`);
     if (have.has(`${file.name}|${file.size}`)) { skipped++; continue; }
     try {
+      if (!await opens(file)) { reportBroken([file.name]); continue; }
       const song = await details(file);
       song.id = await db.add(song, file);
       songs.set(song.id, song);
@@ -679,10 +718,19 @@ $('import').onchange = async () => {
     }
   }
   message(`Added ${added}.` + (skipped ? ` ${skipped} already there.` : '') + (failed ? ` ${failed} failed.` : ''));
-  $('import').value = '';
   render();
   analyse();
-};
+}
+
+for (const id of ['import', 'importFolder']) {
+  $(id).onchange = async () => {
+    // A folder also holds pictures and other files.
+    const files = [...$(id).files].filter((file) => id === 'import' || AUDIO.test(file.name));
+    $('addDialog').close();
+    $(id).disabled = true;
+    try { await importFiles(files); } finally { $(id).disabled = false; $(id).value = ''; }
+  };
+}
 
 // Songs imported before covers existed get theirs from the stored file.
 async function addMissingCovers() {
@@ -725,6 +773,23 @@ for (const mode of ['shuffle', 'smart']) {
 }
 $('even').onchange = () => { engine.relevel(); save(); };
 $('match').onchange = () => { engine.refade(); save(); };
+$('mix').onclick = async () => {
+  if (!playing) return message('Start a song first, then mix into the next one.');
+  if (queue.index + 1 >= queue.ids.length) return message('There is no next song to mix into.');
+  message('');
+  $('mix').disabled = true;
+  // The crossfade slider sets the length; off would be a hard cut, so use 4 s then.
+  try {
+    if (!await engine.mixNow(+$('fade').value || 4)) message('The song is still loading. Try again in a moment.');
+  } finally { $('mix').disabled = false; }
+};
+function showSpeed() {
+  $('speedText').textContent = `${$('speed').value}%`;
+  $('speedNote').textContent = $('speed').value === '100' ? '' : `· ${$('speed').value}%`;
+}
+$('speed').oninput = showSpeed;
+$('speed').onchange = () => { showSpeed(); engine.setSpeed(+$('speed').value / 100); lockScreenPosition(); };
+$('speedReset').onclick = () => { $('speed').value = 100; $('speed').onchange(); };
 $('fade').oninput = showFade;
 $('fade').onchange = () => { engine.refade(); save(); };
 $('search').oninput = render;

@@ -2,7 +2,7 @@
 
 A personal music player for Android with gapless playback and crossfade. Your music stays on the phone.
 
-Milestones 1 (the player), 2 (crossfade), 3 (tempo and key analysis), 4 (smart order) and 5 (beat-matched transitions) are built, plus playlists with a saved crossfade for each pair of songs.
+Milestones 1 (the player), 2 (crossfade), 3 (tempo and key analysis), 4 (smart order) and 5 (beat-matched transitions) are built, plus playlists with a saved crossfade for each pair of songs, DJ controls (mix now, speed) and folder import.
 
 ## Try it over home Wi-Fi
 
@@ -43,6 +43,13 @@ Songs that are too different in speed, have no steady beat, or join seamlessly a
 3. Tap **Play**, drag the position slider near the end of a song, and listen.
 4. Drag a song by **≡** to move it.
 5. Close the app fully and reopen it: the playlist and its crossfades are still there.
+
+## Phone checklist for DJ controls and folder import
+
+1. **Add songs**, **Choose a folder**, pick a folder with songs. Broken files are named and left out. Needs Chrome 132 or newer.
+2. Android blocks the Downloads folder itself. Use **Choose files** there, or move the songs into their own folder.
+3. Play a song with another one after it in the queue. Open **DJ controls** and tap **Mix now**: the next song fades in within about 2 seconds.
+4. Move **Speed** and listen, then tap **Reset**.
 
 ## Developer check
 

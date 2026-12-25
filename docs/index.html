@@ -12,14 +12,15 @@
   <button id="tabLibrary">Library</button>
   <button id="tabQueue">Queue</button>
   <button id="tabLists">Playlists</button>
-  <label class="button">Add songs<input type="file" id="import" accept="audio/*" multiple></label>
+  <button id="add">Add songs</button>
   <input type="search" id="search" placeholder="Search" aria-label="Search">
 </header>
 
 <main>
   <p id="message" role="status"></p>
+  <p id="broken" role="status"></p>
   <p id="analysing"></p>
-  <p id="empty" hidden>No songs yet. Tap “Add songs” and pick MP3s from your Downloads folder.</p>
+  <p id="empty" hidden>No songs yet. Tap “Add songs” and pick your MP3s.</p>
   <div id="listsTools" class="row tools" hidden>
     <button id="newList">New playlist</button>
     <button id="saveQueue">Save queue as playlist</button>
@@ -60,6 +61,14 @@
     <button id="smart" aria-pressed="false">Smart</button>
   </div>
   <label class="row">Crossfade <input type="range" id="fade" min="0" max="12" step="0.1" value="6"> <small id="fadeText">6 s</small></label>
+  <details>
+    <summary>DJ controls <span id="speedNote"></span></summary>
+    <div class="row">
+      <button id="mix">Mix now</button>
+      <label class="row speed">Speed <input type="range" id="speed" min="92" max="108" step="1" value="100"> <small id="speedText">100%</small></label>
+      <button id="speedReset">Reset</button>
+    </div>
+  </details>
   <div class="row between settings">
     <label>Sleep
       <select id="sleep">
@@ -74,6 +83,15 @@
     <label><input type="checkbox" id="even" checked> Even volume</label>
   </div>
 </footer>
+
+<dialog id="addDialog">
+  <form method="dialog">
+    <label class="button">Choose files<input type="file" id="import" accept="audio/*" multiple></label>
+    <label class="button">Choose a folder<input type="file" id="importFolder" webkitdirectory></label>
+    <small>Android does not let apps open the Downloads folder itself. For songs there, use “Choose files”, long-press one and select all, or move them into a folder of their own.</small>
+    <button value="">Cancel</button>
+  </form>
+</dialog>
 
 <dialog id="menu">
   <form method="dialog">

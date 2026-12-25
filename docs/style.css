@@ -6,18 +6,19 @@ body { margin: 0; display: flex; flex-direction: column; height: 100dvh; backgro
 button, .button, select, input[type=search] { font: inherit; color: var(--text); background: var(--panel); border: 0; border-radius: 8px; min-height: 44px; padding: 8px 14px; }
 button[aria-pressed=true] { background: var(--accent); color: var(--bg); }
 :focus-visible, .button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
-header button, header .button { padding: 8px 10px; }
+header button { padding: 8px 10px; }
 header { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; }
-header .button { margin-left: auto; display: inline-flex; align-items: center; position: relative; }
-header .button input { position: absolute; opacity: 0; inset: 0; width: 100%; }
+#add { margin-left: auto; }
+.button { display: flex; align-items: center; justify-content: center; position: relative; background: var(--bg); }
+.button input { position: absolute; opacity: 0; inset: 0; width: 100%; }
 h2 { margin: 12px 0 8px; font-size: 18px; overflow-wrap: anywhere; }
 .tools { flex-wrap: wrap; margin: 8px 0; }
 #pickCount { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #pickTools { flex-wrap: nowrap; position: sticky; top: 0; margin: 0; padding: 8px 0; background: var(--bg); justify-content: space-between; }
 #search { width: 100%; }
 main { flex: 1; overflow-y: auto; padding: 0 12px; }
-#message:empty, #analysing:empty { display: none; }
-#message, #analysing, small, #empty, #hint { color: var(--dim); }
+#message:empty, #analysing:empty, #broken:empty { display: none; }
+#message, #analysing, #broken, small, #empty, #hint { color: var(--dim); }
 ul { list-style: none; margin: 0; padding: 0; }
 li { display: flex; flex-wrap: wrap; gap: 4px; }
 li button { background: none; }
@@ -43,6 +44,12 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .settings input { margin: 0; vertical-align: middle; }
 #fade { flex: 1; }
 #fadeText { min-width: 5ch; }
+summary { min-height: 44px; padding: 10px 0; font-size: 14px; cursor: pointer; }
+details button { font-size: 14px; padding: 8px 10px; flex: none; }
+.speed { flex: 1; min-width: 0; font-size: 14px; }
+#speed { flex: 1; min-width: 0; }
+#speedText { min-width: 4ch; }
+#speedNote { color: var(--accent); }
 progress { display: block; width: 100%; height: 6px; accent-color: var(--accent); }
 .row { display: flex; align-items: center; gap: 8px; }
 .between { justify-content: space-between; flex-wrap: wrap; }
