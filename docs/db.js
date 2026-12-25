@@ -45,6 +45,11 @@ const db = (() => {
       const stored = await run(['files'], 'readonly', (tx) => tx.objectStore('files').get(id));
       return stored instanceof Blob ? stored : openLink(stored);
     },
+    // Paths (as text) of all songs linked to a folder.
+    async links(folder) {
+      const all = await run(['files'], 'readonly', (tx) => tx.objectStore('files').getAll());
+      return all.filter((x) => x.path && x.folder === folder).map((x) => x.path.join('/'));
+    },
     // Replaces the app's copy (or an older link) by a link, together with the details.
     link: (song, link) => run(['songs', 'files'], 'readwrite', (tx) => {
       tx.objectStore('songs').put(song);

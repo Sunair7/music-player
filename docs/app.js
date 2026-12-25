@@ -857,7 +857,7 @@ async function unlock() {
   } catch { /* not from a tap, or the folder is gone: still locked */ }
   await checkFolders();
   if (locked) message('Allow access to your music folder to play these songs.');
-  else analyse();
+  else { analyse(); findNewSongs(); }
   return !locked;
 }
 $('unlock').onclick = unlock;
@@ -898,8 +898,43 @@ async function importFolder(folder) {
   } catch (error) {
     message(`Could not read the whole folder: ${error.message}`);
   }
-  await importFiles(found);
+  const { done } = await importFiles(found);
+  await markSeen(folder.id, done);
   await checkFolders();
+}
+
+// Files the app has dealt with once. Songs the user removed and broken files are among
+// them, so the automatic check does not bring those back.
+async function markSeen(id, paths) {
+  const folders = await db.folders();
+  const folder = folders.find((f) => f.id === id);
+  if (!folder) return;
+  folder.seen = [...new Set([...(folder.seen || []), ...paths])];
+  await db.saveFolders(folders);
+}
+
+// Adds songs that appeared in the folders since the last look. Says nothing if there are none.
+let lastLook = 0;
+async function findNewSongs() {
+  if (locked || Date.now() - lastLook < 60000) return;
+  lastLook = Date.now();
+  for (const folder of await db.folders()) {
+    try {
+      const known = new Set(folder.seen || await db.links(folder.id));
+      const found = [];
+      for await (const { path, handle } of audioIn(folder.handle)) {
+        if (known.has(path.join('/'))) continue;
+        found.push({ file: await handle.getFile(), link: { folder: folder.id, path, handle } });
+      }
+      if (!found.length) {
+        if (!folder.seen) await markSeen(folder.id, known); // folders added before this check existed
+        continue;
+      }
+      const { done, added } = await importFiles(found);
+      await markSeen(folder.id, [...known, ...done]);
+      if (added) message(`Found ${added} new ${added === 1 ? 'song' : 'songs'} in your folder.`);
+    } catch { /* the folder cannot be read now; the next look tries again */ }
+  }
 }
 
 $('chooseFolder').onclick = () => ('showDirectoryPicker' in window ? addFolder() : $('importFolder').click());
@@ -916,17 +951,25 @@ async function sameContent(a, b) {
 }
 
 // items: {file, link}. Without a link the app keeps its own copy of the file. One import
-// at a time, or both would add the same songs.
+// at a time, or both would add the same songs. Resolves to the number added and the paths
+// of linked files that need no second look.
 let importing = Promise.resolve();
 function importFiles(items) {
-  importing = importing.then(() => importNow(items)).catch((error) => message(`Import failed: ${error.message}`));
+  importing = importing.then(() => importNow(items)).catch((error) => {
+    message(`Import failed: ${error.message}`);
+    return { done: [], added: 0 };
+  });
   return importing;
 }
 
 async function importNow(items) {
   brokenNames = [];
   reportBroken([]);
-  if (!items.length) return message('No songs in that folder.');
+  const done = [];
+  if (!items.length) {
+    message('No songs in that folder.');
+    return { done, added: 0 };
+  }
   // Asks Android not to delete the library when space runs low.
   if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
   const have = new Map([...songs.values()].map((s) => [`${s.name}|${s.size}`, s]));
@@ -943,15 +986,21 @@ async function importNow(items) {
           freed += file.size;
         }
         skipped++;
+        if (link) done.push(link.path.join('/'));
         continue;
       }
-      if (!await opens(file)) { reportBroken([file.name]); continue; }
+      if (!await opens(file)) {
+        reportBroken([file.name]);
+        if (link) done.push(link.path.join('/'));
+        continue;
+      }
       const song = await details(file);
       if (link) song.linked = true;
       song.id = await db.add(song, link || file);
       songs.set(song.id, song);
       have.set(`${file.name}|${file.size}`, song);
       added++;
+      if (link) done.push(link.path.join('/'));
     } catch (error) {
       failed++;
       if (error && error.name === 'QuotaExceededError') { message('Storage is full.'); break; }
@@ -961,6 +1010,7 @@ async function importNow(items) {
     + (freed ? ` Removed duplicate copies: ${Math.max(1, Math.round(freed / 1e6))} MB freed.` : ''));
   render();
   analyse();
+  return { done, added };
 }
 
 for (const id of ['import', 'importFolder']) {
@@ -1059,7 +1109,11 @@ $('folderNote').textContent = 'showDirectoryPicker' in window
 $('tabLists').onclick = () => show('lists');
 setInterval(() => { if (playing) tick(); }, 500);
 setInterval(() => { if (playing) save(); }, 5000);
-document.addEventListener('visibilitychange', () => { if (document.hidden && songs.size) save(); else tick(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && songs.size) save();
+  else tick();
+  if (!document.hidden) findNewSongs();
+});
 
 (async () => {
   try {
@@ -1085,6 +1139,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && son
   songChanged();
   if (currentId() !== undefined) engine.preload(currentId());
   addMissingCovers().then(analyse);
+  findNewSongs();
 })();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

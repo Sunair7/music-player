@@ -30,6 +30,7 @@ To release an update, commit and push to `main`. The app picks it up the next ti
 ## Add your music
 
 - **Choose a folder** (recommended, Chrome 132 or newer): songs play straight from the folder, without a second copy. Keep the files there. Android blocks the Downloads folder itself, but a folder inside it is fine.
+- New songs put into that folder show up by themselves when you open the app. Songs you removed from the app stay away until you choose the folder again.
 - **Choose files**: the app keeps its own copy. Use it for loose files in Downloads.
 - Already have copies in the app? Choose the folder with the same songs, and the app drops its copies.
 
